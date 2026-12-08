@@ -44,10 +44,16 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
         <div><dt>Open-space footprint cap</dt><dd>{evaluation?.openSpaceCoverageLimit != null ? `${areaNumber.format(evaluation.openSpaceCoverageLimit)} m²` : '—'}</dd></div>
         <div><dt>FAR cap{allowance && <small> · {ruleStatusLabel[rules.far.status]}</small>}</dt><dd>{evaluation?.maxFloorArea != null ? `${areaNumber.format(evaluation.maxFloorArea)} m² GFA` : '—'}</dd></div>
       </dl>
-      {concept && <div className="segmented rule-basis" role="group" aria-label="Rule measurements describe">
-        <button type="button" aria-pressed={basis === 'example'} onClick={() => onBasis('example')}>Example envelope</button>
-        <button type="button" aria-pressed={basis === 'concept'} onClick={() => onBasis('concept')}>Selected concept</button>
-      </div>}
+      {concept && <>
+        <div className="segmented rule-basis" role="group" aria-label="Rule measurements describe">
+          <button type="button" aria-pressed={basis === 'example'} onClick={() => onBasis('example')}>Example envelope</button>
+          <button type="button" aria-pressed={basis === 'concept'} aria-describedby={basis === 'concept' ? 'rule-basis-note' : undefined}
+            onClick={() => onBasis('concept')}>Selected concept</button>
+        </div>
+        {basis === 'concept' && <p className="rule-basis-note" id="rule-basis-note">
+          Rule badges describe the example envelope. The measurements for each rule describe the selected concept.
+        </p>}
+      </>}
       <div className="rule-options" role="group" aria-label="Envelope rules">
         {envelopeRuleIds.map((id) => <button type="button" key={id} aria-pressed={selected === id}
           aria-controls="rule-reading" data-rule={id} data-status={rules[id].status} onClick={() => onSelect(id)}>
@@ -61,7 +67,6 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
             <h3>{active.rule.name}</h3>
             <span>{concept ? (basis === 'example' ? 'Example envelope' : concept.name) : 'Scenario limits'}</span>
           </div>
-          {basis === 'concept' && <p className="rule-detail-note">Rule roles reflect the example envelope.</p>}
           <dl>
             <div><dt>{active.rule.limitLabel}</dt><dd>{measured(reading.limit)}</dd></div>
             <div><dt>{active.rule.usedLabel}</dt><dd>{measured(reading.used)}</dd></div>
