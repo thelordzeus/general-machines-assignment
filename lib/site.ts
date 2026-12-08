@@ -16,6 +16,7 @@ export const sources = {
   planningLaw: `${bangkokPlan}#page=27`,
   planningRatios: `${bangkokPlan}#page=29`,
   buildingLaw: `${bangkokOrdinance}#page=14`,
+  streetSetbackLaw: `${bangkokOrdinance}#page=15`,
   openSpaceLaw: `${bangkokOrdinance}#page=15`,
   sideLaw: `${bangkokOrdinance}#page=16`,
   parkingLaw: `${bangkokOrdinance}#page=27`,

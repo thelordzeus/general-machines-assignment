@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
 import { areaTolerance, combine, contains, expand, intersect, subtract } from './clipping';
+import { envelopeRules, footprintRuleIds } from './envelope-rules';
 import { aisleWidth, designs, filedParking, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayouts } from './fitting';
 import type { Design, ParkingLayout } from './fitting';
 import {
@@ -8,11 +9,16 @@ import {
   minus, multiply, plus, ringRegion, segmentClearance, setbackBuffer, signedArea,
 } from './geometry';
 import { filedParcel, site, sources } from './site';
-import type { Check, Concept, Evaluation, MassingAllowance, Point, Region, Ring, Scenario, SiteContext } from './types';
+import type {
+  Check, Concept, ConceptExplanation, ElevatedPoint, EnvelopeExplanation, Evaluation, FootprintRuleId, HeightPlane,
+  MassingAllowance, Point, Region, Ring, RuleReading, RuleResult, RuleResults, Scenario, SiteContext,
+} from './types';
 
 const context = contextJSON as SiteContext;
 const epsilon = 0.001;
 const minimumLotOpenRatio = 0.3;
+const farRatio = 5;
+const streetHeightSlope = 2;
 const dimensions = z.number().min(-maxCoordinate).max(maxCoordinate);
 
 export const scenarioSchema = z.object({
@@ -103,13 +109,24 @@ function growEnvelope(building: Region, available: Region, cap: number): Region 
 }
 
 function footprintCap(plot: number, available: number, pavement: number, floors: number, profileGfa: number) {
-  return [
-    { area: available, rule: 'Setbacks and height' },
-    { area: plot * 5 / floors, rule: 'Floor area ratio' },
-    { area: openSpaceCoverage(plot, floors), rule: 'Open space' },
-    { area: plot - 2 * pavement, rule: 'Permeable planting' },
-    { area: profileGfa / floors, rule: 'Residential study limit' },
-  ].reduce((smallest, candidate) => candidate.area < smallest.area ? candidate : smallest);
+  const limits: Record<FootprintRuleId, number> = {
+    layout: available,
+    far: plot * farRatio / floors,
+    'open-space': openSpaceCoverage(plot, floors),
+    planting: plot - 2 * pavement,
+    'study-limit': profileGfa / floors,
+  };
+  const area = Math.min(...Object.values(limits));
+  return { area, limits, governs: footprintRuleIds.filter((id) => limits[id] - area <= areaTolerance) };
+}
+
+function reading(limit: number | null, used: number | null = null, kind: 'minimum' | 'maximum' = 'maximum'): RuleReading {
+  const margin = limit === null || used === null ? null : kind === 'minimum' ? used - limit : limit - used;
+  return { limit, used, margin };
+}
+
+function pendingRule(limit: number | null, footprintLimit: number | null = null, status: RuleResult['status'] = 'unavailable'): RuleResult {
+  return { status, footprintLimit, example: reading(limit), concept: reading(limit) };
 }
 
 export function evaluate(input: Scenario): Evaluation {
@@ -140,6 +157,7 @@ export function evaluate(input: Scenario): Evaluation {
   const toLocal = (point: Point): Point => [dot(minus(point, origin), along), dot(minus(point, origin), inward)];
   const toWorld = ([x, y]: Point): Point => plus(origin, plus(multiply(along, x), multiply(inward, y)));
   const depthOf = (point: Point) => dot(minus(point, origin), inward);
+  const heightAt = (depth: number) => streetHeightSlope * (roadWidth + depth);
   const localStreet = street.map(toLocal);
   if (!forward) localStreet.reverse();
   const geometryFiled = frontage === 0 && parcel.length === filedParcel.length
@@ -153,14 +171,14 @@ export function evaluate(input: Scenario): Evaluation {
     status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null, openSpaceCoverageLimit: null,
     frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [], siteReview,
     mode: geometryFiled && roadWidth === site.frontageWidth ? 'filed' : 'scenario',
-    envelope: [], concepts: [],
+    envelope: [], concepts: [], explanation: null,
   };
 
   if (areaOf(subtract(plot, context.zone)) > areaTolerance) {
     return { ...base, status: 'outside-zone', message: 'The outline extends outside mapped Yo.7-10. Move it inside the supported zone to see allowances.' };
   }
 
-  const maxFloorArea = 5 * plotArea;
+  const maxFloorArea = farRatio * plotArea;
   const openSpaceCoverageLimit = openSpaceCoverage(plotArea, storeys);
   const profileFloorArea = apartments ? buildingHeight >= 15 ? 1_000 : 1_999.99 : 300;
   const profileHeight = apartments ? 22.99 : 8;
@@ -176,14 +194,66 @@ export function evaluate(input: Scenario): Evaluation {
   const frontSetback = Math.max(allAround, requiredFrontageSetback(roadWidth, storeys > 2 || buildingHeight > 8));
   const privateEdges = sides.filter((_, i) => !streetEdges.has(i));
   const privateBands = combine(privateEdges.map(([p, q]) => setbackBuffer(p, q, privateSetback)));
+  const frontSpace = halfPlane(origin, inward, frontSetback);
+  const heightDepth = buildingHeight / streetHeightSlope - roadWidth;
+  const roofSpace = halfPlane(origin, inward, Math.max(frontSetback, heightDepth));
   const inset = subtract(plot, privateBands);
-  const setbackGround = intersect(inset, halfPlane(origin, inward, frontSetback));
-  const heightLimit = Math.min(profileHeight, Math.max(0, ...setbackGround.flat(2).map((point) => 2 * (roadWidth + depthOf(point)))));
-  const buildGround = intersect(setbackGround, halfPlane(origin, inward, Math.max(frontSetback, buildingHeight / 2 - roadWidth)));
-  const result: Evaluation = { ...base, maxFloorArea, profileFloorArea, openSpaceCoverageLimit, frontSetback, privateSetback, heightLimit, setbackRegion: buildGround, buildableArea: 0 };
+  const setbackGround = intersect(inset, frontSpace);
+  const heightLimit = Math.min(profileHeight, Math.max(0, ...setbackGround.flat(2).map((point) => heightAt(depthOf(point)))));
+  const buildGround = intersect(setbackGround, roofSpace);
 
-  if (areaOf(buildGround) < areaTolerance) {
+  const streetStrip = subtract(plot, frontSpace);
+  const privateStrip = intersect(plot, privateBands);
+  const geometricArea = areaOf(buildGround);
+  const frontageShapes = areaOf(inset) - geometricArea > areaTolerance;
+  const localParcel = parcel.map(toLocal);
+  const left = Math.min(0, ...localParcel.map(([x]) => x));
+  const right = Math.max(frontageLength, ...localParcel.map(([x]) => x));
+  const top = Math.min(profileHeight / streetHeightSlope - roadWidth, Math.max(...localParcel.map(([, y]) => y)));
+  const planePoint = (x: number, depth: number): ElevatedPoint => [...toWorld([x, depth]), heightAt(depth)];
+  const planeThrough = (depth: number): HeightPlane => [
+    planePoint(left, -roadWidth), planePoint(right, -roadWidth), planePoint(right, depth), planePoint(left, depth),
+  ];
+  const explanation: EnvelopeExplanation = {
+    storeys, selectedHeight: buildingHeight, geometricArea, streetStrip, privateStrip,
+    heightPlane: planeThrough(top),
+    heightCut: heightDepth <= top ? [planePoint(left, heightDepth), planePoint(right, heightDepth)] : null,
+    rules: {
+      'street-setback': pendingRule(frontSetback, null, frontageShapes && frontSetback + epsilon >= heightDepth ? 'shapes' : 'headroom'),
+      'private-setback': pendingRule(privateSetback, null, areaOf(intersect(privateStrip, roofSpace)) > areaTolerance ? 'shapes' : 'headroom'),
+      'street-height': pendingRule(null, null, frontageShapes && heightDepth + epsilon >= frontSetback ? 'shapes' : 'headroom'),
+      far: pendingRule(maxFloorArea, maxFloorArea / storeys),
+      'open-space': pendingRule(minimumOpenArea(plotArea, 0, storeys), openSpaceCoverageLimit),
+      planting: pendingRule(null),
+      'study-limit': pendingRule(profileFloorArea, profileFloorArea / storeys),
+      layout: pendingRule(null),
+    },
+  };
+  const result: Evaluation = {
+    ...base, maxFloorArea, profileFloorArea, openSpaceCoverageLimit, frontSetback, privateSetback, heightLimit,
+    setbackRegion: buildGround, buildableArea: 0, explanation,
+  };
+
+  if (geometricArea < areaTolerance) {
     return { ...result, message: 'No building plate at this height fits inside the modeled setbacks.' };
+  }
+
+  function privateClearance(region: Region) {
+    const plateEdges = region.flatMap((polygon) => polygon.flatMap(edges));
+    let clearance = Infinity;
+    for (const [p, q] of privateEdges) {
+      for (const [r, s] of plateEdges) clearance = Math.min(clearance, segmentClearance(p, q, r, s));
+    }
+    return clearance;
+  }
+
+  function nearestToStreet(points: Ring) {
+    return points.reduce((nearest, point) => depthOf(point) < depthOf(nearest) ? point : nearest);
+  }
+
+  function roofHeightView(point: Point): ConceptExplanation['heightViews']['example'] {
+    const depth = depthOf(point);
+    return { plane: planeThrough(Math.max(top, depth)), clearance: [[...point, buildingHeight], [...point, heightAt(depth)]] };
   }
 
   function candidate(design: Design, footprint: Ring, layout: ParkingLayout, units: number): Concept | null {
@@ -191,9 +261,9 @@ export function evaluate(input: Scenario): Evaluation {
     const footprintArea = Math.abs(signedArea(footprint));
     const floorArea = footprintArea * storeys;
     const outsideArea = areaOf(subtract(building, plot));
-    const frontDistance = Math.min(...footprint.map(depthOf));
-    const sideDistance = Math.min(...privateEdges.flatMap(([p, q]) =>
-      edges(footprint).map(([r, s]) => segmentClearance(p, q, r, s))));
+    const frontPoint = nearestToStreet(footprint);
+    const frontDistance = depthOf(frontPoint);
+    const sideDistance = privateClearance(building);
     const pavement = areaOf(layout.paving);
     const pavementConflict = areaOf(intersect(layout.paving, building));
     if (areaOf(subtract(layout.paving, plot)) > areaTolerance || pavementConflict > areaTolerance) return null;
@@ -202,7 +272,7 @@ export function evaluate(input: Scenario): Evaluation {
     const openArea = areaOf(open);
     const plantedArea = areaOf(planting);
     const minimumOpen = minimumOpenArea(plotArea, footprintArea, storeys);
-    const roofLimit = 2 * (roadWidth + frontDistance);
+    const roofLimit = heightAt(frontDistance);
 
     const checks: Check[] = [
       check('zone', 'Yo.7-10 coverage', true, 'Inside mapped zone', 'The outline is inside the BMA zone polygon.', sources.zoning),
@@ -211,7 +281,7 @@ export function evaluate(input: Scenario): Evaluation {
       check('far', 'Floor area ratio', below(floorArea, maxFloorArea), `${number(floorArea / plotArea)} : 1`, `Maximum 5 : 1 (${area(maxFloorArea)} for this plot).`, sources.planningRatios),
       check('open', 'Qualifying open space', above(openArea, minimumOpen), area(openArea), `At least ${area(minimumOpen)} from the area and GFA tests.`, sources.openSpaceLaw),
       check('plant', 'Permeable planting', above(plantedArea, 0.5 * openArea), area(plantedArea), `At least 50% of provided open space (${area(0.5 * openArea)}).`, sources.planningRatios),
-      check('front', 'Street setback', above(frontDistance, frontSetback), metres(frontDistance), `At least ${metres(frontSetback)} inside the modeled frontage.`, sources.buildingLaw),
+      check('front', 'Street setback', above(frontDistance, frontSetback), metres(frontDistance), `At least ${metres(frontSetback)} inside the modeled frontage.`, sources.streetSetbackLaw),
       check('private', 'Private-edge clearance', above(sideDistance, privateSetback), metres(sideDistance), `At least ${metres(privateSetback)} for the modeled façades with openings.`, sources.sideLaw),
       check('height', 'Street height plane', below(buildingHeight, roofLimit), metres(buildingHeight), `Maximum ${metres(roofLimit)} at the closest roof point to the opposite modeled road edge.`, sources.buildingLaw),
     ];
@@ -264,25 +334,49 @@ export function evaluate(input: Scenario): Evaluation {
     const allocated = growEnvelope(building, available, cap.area);
     const allocatedArea = areaOf(allocated);
     const reservedOpen = subtract(plot, allocated);
+    const plantable = subtract(reservedOpen, layout.paving);
     const allowedOpenArea = areaOf(reservedOpen);
     const minimumPlantedArea = allowedOpenArea * 0.5;
     const allowance: MassingAllowance = {
       region: allocated,
-      planting: areaSlice(subtract(reservedOpen, layout.paving), minimumPlantedArea + 0.015, origin, inward),
+      planting: areaSlice(plantable, minimumPlantedArea + 0.015, origin, inward),
       footprintArea: allocatedArea,
       floorArea: allocatedArea * storeys,
       height: buildingHeight,
       openArea: allowedOpenArea,
       minimumOpenArea: minimumOpenArea(plotArea, allocatedArea, storeys),
       minimumPlantedArea,
-      limitingRule: cap.rule,
+      limitingRule: cap.governs.map((id) => envelopeRules[id].name).join(' + '),
+    };
+    const exampleFrontPoint = nearestToStreet(allocated.flat(2));
+    const exampleFront = depthOf(exampleFrontPoint);
+    function spatialRule(id: 'street-setback' | 'private-setback' | 'street-height', example: RuleReading, concept: RuleReading): RuleResult {
+      return { ...explanation.rules[id], example, concept };
+    }
+    function quantityRule(id: FootprintRuleId, example: RuleReading, concept: RuleReading): RuleResult {
+      return { status: cap.governs.includes(id) ? 'governs' : 'headroom', footprintLimit: cap.limits[id], example, concept };
+    }
+    const rules: RuleResults = {
+      'street-setback': spatialRule('street-setback', reading(frontSetback, exampleFront, 'minimum'), reading(frontSetback, frontDistance, 'minimum')),
+      'private-setback': spatialRule('private-setback', reading(privateSetback, privateClearance(allocated), 'minimum'), reading(privateSetback, sideDistance, 'minimum')),
+      'street-height': spatialRule('street-height', reading(heightAt(exampleFront), buildingHeight), reading(roofLimit, buildingHeight)),
+      far: quantityRule('far', reading(maxFloorArea, allowance.floorArea), reading(maxFloorArea, floorArea)),
+      'open-space': quantityRule('open-space', reading(allowance.minimumOpenArea, allowedOpenArea, 'minimum'), reading(minimumOpen, openArea, 'minimum')),
+      planting: quantityRule('planting', reading(minimumPlantedArea, areaOf(plantable), 'minimum'), reading(0.5 * openArea, plantedArea, 'minimum')),
+      'study-limit': quantityRule('study-limit', reading(profileFloorArea, allowance.floorArea), reading(profileFloorArea, floorArea)),
+      layout: quantityRule('layout', reading(cap.limits.layout, allocatedArea), reading(cap.limits.layout, footprintArea)),
+    };
+    const conceptExplanation: ConceptExplanation = {
+      rules, governs: cap.governs, footprintLimit: cap.area, layoutArea: available,
+      openGround: open, exampleOpenGround: reservedOpen, examplePlanting: plantable,
+      heightViews: { example: roofHeightView(exampleFrontPoint), concept: roofHeightView(frontPoint) },
     };
 
     return {
       id: design.id, name: design.name, description: design.description, footprint, floorArea,
       height: buildingHeight, footprintArea, openArea, plantedArea, far: floorArea / plotArea,
       units, paving: layout.paving, planting, parking: layout.bays, accessLane: layout.lane,
-      checks, allowance,
+      checks, allowance, explanation: conceptExplanation,
     };
   }
 

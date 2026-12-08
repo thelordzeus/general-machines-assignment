@@ -21,6 +21,9 @@ const offsetEntrance = [[-4, 0], [4, 0], [4, -3], [3.5, -3], [3.5, -11], [42, -1
 const shiftedDeed = [[28.065, 0], [111.935, 0], [109.95, -20.24616036], [108.96, -33.72666955],
   [107.8, -48.06050411], [106.62, -63.99940306], [97.5, -64.58860391], [80.8, -65.37081884],
   [64.1, -65.09653568], [59.6, -64.47685892], [24.1, -63.84702353]];
+const filedDeed = [[-41.935, 0], [41.935, 0], [39.95, -20.246160363926865], [38.96, -33.72666954753497],
+  [37.8, -48.06050410523733], [36.62, -63.999403057069365], [27.5, -64.58860391061063], [10.8, -65.3708188368637],
+  [-5.9, -65.09653568090484], [-10.4, -64.47685892114592], [-45.9, -63.84702352598111]];
 const notch = [[-42, 6], [42, 6], [42, 1], [25, 1], [25, -1], [42, -1], [42, -64], [-42, -64]];
 const brokenDrive = [[-42, 0], [42, 0], [42, -2], [25, -2], [25, -4], [42, -4], [42, -64], [-42, -64]];
 const narrowNeck = [[-10, 0], [10, 0], [10, -2], [2, -2], [2, -8], [20, -8], [20, -45], [-20, -45], [-20, -8], [-2, -8], [-2, -2], [-10, -2]];
@@ -51,6 +54,7 @@ function clippedArea(subject, clip, operation) {
 
 const difference = (a, b) => clippedArea(a, b, clipping.ClipType.ctDifference);
 const overlap = (a, b) => clippedArea(a, b, clipping.ClipType.ctIntersection);
+const closeTo = (value, expected, message) => assert.ok(Math.abs(value - expected) < tolerance, `${message}: ${value} vs ${expected}`);
 
 function distanceToSegment([x, y], [ax, ay], [bx, by]) {
   const dx = bx - ax;
@@ -239,6 +243,11 @@ await scenario('Flag lot retains setback and height limits with no parking fit',
     assert.equal(result.frontSetback, 3);
     assert.equal(result.privateSetback, 3);
     assert.ok(result.heightLimit >= 10.8);
+    closeTo(result.explanation.geometricArea, 1_198.46, 'Retained outline area');
+    assert.equal(result.explanation.rules['private-setback'].status, 'shapes');
+    assert.equal(result.explanation.rules.far.status, 'unavailable');
+    assert.equal(result.explanation.rules.far.example.used, null);
+    assert.match(result.message, /continuous 6 m parking aisle/);
   });
 
 function verifyOutside(result) {
@@ -248,6 +257,7 @@ function verifyOutside(result) {
   }
   assert.deepEqual(result.concepts, []);
   assert.deepEqual(result.envelope, []);
+  assert.equal(result.explanation, null);
 }
 
 await scenario('Wholly outside Yo.7-10', [[300, 300], [340, 300], [340, 260], [300, 260]], {}, verifyOutside);
@@ -286,3 +296,113 @@ await scenario('65-corner plot is accepted', Array.from({ length: 65 }, (_, i) =
 }), {}, (result) => assert.notEqual(result.status, 'outside-zone'));
 await scenario('Crossing edges', [[-20, 0], [20, -32], [-20, -32], [20, 0]], {}, (result) => assert.ok(result.error), 422);
 await scenario('Out-of-range width', rectangle, { roadWidth: 41 }, (result) => assert.ok(result.error), 422);
+
+function verifyRuleGeometry(result, input) {
+  const shape = result.explanation;
+  const [x0, y0] = result.road.near[0];
+  const [nx, ny] = result.road.inward;
+  const depth = ([x, y]) => (x - x0) * nx + (y - y0) * ny;
+  const plot = [[input.parcel]];
+  closeTo(regionArea(result.setbackRegion), shape.geometricArea, 'Measured outline area');
+  assert.equal(shape.selectedHeight, input.floorHeight * input.storeys);
+  for (const strip of [shape.streetStrip, shape.privateStrip]) {
+    assert.ok(difference(strip, plot) < tolerance, 'A setback strip only shades ground on the plot');
+    assert.ok(overlap(strip, result.setbackRegion) < tolerance, 'Cleared strips leave the buildable ground');
+  }
+  closeTo(Math.max(...shape.streetStrip.flat(2).map(depth)), result.frontSetback, 'Shaded front strip depth');
+  for (const [x, y, height] of shape.heightPlane) {
+    closeTo(height, 2 * (input.roadWidth + depth([x, y])), 'Height-plane vertex follows the solver slope');
+  }
+  for (const vertex of shape.heightPlane.slice(0, 2)) {
+    closeTo(depth(vertex), depth(result.road.far[0]), 'Plane starts at modeled opposite road edge');
+    assert.equal(vertex[2], 0);
+  }
+  for (const vertex of shape.heightCut) closeTo(vertex[2], shape.selectedHeight, 'Height-plane crossline is at roof height');
+}
+
+const filedRules = await scenario('Filed example geometry, governing plate, GFA and rule margins', filedDeed, {}, (result, input) => {
+  verifyFits(result, input);
+  verifyRuleGeometry(result, input);
+  assert.equal(result.mode, 'filed');
+  closeTo(result.explanation.geometricArea, 4_514.63, 'Filed setback and height outline');
+  closeTo(result.openSpaceCoverageLimit, 3_754.8, 'Open-space footprint cap');
+  closeTo(result.concepts[0].allowance.footprintArea, 666.64, 'Default example floor plate');
+  closeTo(result.concepts[0].allowance.floorArea, 1_999.92, 'Default example gross floor area');
+  for (const concept of result.concepts) {
+    const explanation = concept.explanation;
+    const rules = explanation.rules;
+    assert.deepEqual(explanation.governs, ['study-limit']);
+    assert.equal(rules['street-setback'].status, 'shapes');
+    assert.equal(rules['private-setback'].status, 'shapes');
+    assert.equal(rules['street-height'].status, 'headroom');
+    assert.equal(rules['study-limit'].status, 'governs');
+    assert.equal(rules.far.status, 'headroom');
+    assert.equal(rules['open-space'].status, 'headroom');
+    closeTo(explanation.footprintLimit, 1_999.99 / 3, 'Governing theoretical plate cap');
+    closeTo(rules['open-space'].footprintLimit, 3_754.8, 'Rule budget is the open-space coverage cap');
+    for (const [basis, mass, open, planting] of [
+      ['example', concept.allowance, explanation.exampleOpenGround, explanation.examplePlanting],
+      ['concept', concept, explanation.openGround, concept.planting],
+    ]) {
+      closeTo(rules.far[basis].limit, 26_820, 'FAR cap in gross floor area');
+      closeTo(rules.far[basis].used, mass.floorArea, 'FAR uses the floor area of the chosen basis');
+      closeTo(rules.far[basis].margin, 26_820 - mass.floorArea, 'Remaining FAR headroom');
+      closeTo(rules['study-limit'][basis].margin, 1_999.99 - mass.floorArea, 'Remaining study headroom');
+      const view = explanation.heightViews[basis];
+      const [roof, ceiling] = view.clearance;
+      closeTo(roof[2], mass.height, 'Height marker starts at the roof');
+      closeTo(ceiling[2], rules['street-height'][basis].limit, 'Height marker ends on the plane');
+      closeTo(ceiling[2] - roof[2], rules['street-height'][basis].margin, 'Height marker measures the margin');
+      closeTo(ceiling[2], 2 * (input.roadWidth - ceiling[1]), 'Height marker follows the geometry at the filed frontage');
+      assert.ok(view.plane[2][2] + tolerance >= ceiling[2], 'Shown plane reaches the height marker');
+      closeTo(rules['open-space'][basis].limit, 1_609.2, 'Required open ground');
+      closeTo(rules['open-space'][basis].used, regionArea(open), 'Highlight matches provided open ground');
+      closeTo(rules['open-space'][basis].margin, regionArea(open) - 1_609.2, 'Open ground surplus');
+      closeTo(rules.planting[basis].limit, regionArea(open) / 2, 'Planting requirement follows provided open ground');
+      closeTo(rules.planting[basis].used, regionArea(planting), 'Highlight matches plantable area');
+      closeTo(rules.planting[basis].margin, regionArea(planting) - regionArea(open) / 2, 'Planting surplus');
+      assert.ok(difference(planting, open) < tolerance && overlap(planting, concept.paving) < tolerance);
+    }
+  }
+});
+
+await scenario('Filed 8 m scenario moves both the clearance line and height-plane base', filedDeed, { roadWidth: 8 }, (result, input) => {
+  verifyFits(result, input);
+  verifyRuleGeometry(result, input);
+  assert.equal(result.mode, 'scenario');
+  assert.equal(result.frontSetback, 2);
+  assert.equal(result.concepts[0].explanation.rules['street-setback'].example.limit, 2);
+  assert.ok(regionArea(result.explanation.streetStrip) < regionArea(filedRules.explanation.streetStrip));
+  assert.ok(result.explanation.geometricArea > filedRules.explanation.geometricArea);
+});
+
+await scenario('Filed four-storey example keeps GFA cap as roof rises', filedDeed, { storeys: 4 }, (result, input) => {
+  verifyFits(result, input);
+  verifyRuleGeometry(result, input);
+  assert.equal(result.explanation.selectedHeight, 14.4);
+  assert.deepEqual(result.concepts[0].explanation.governs, ['study-limit']);
+  closeTo(result.concepts[0].allowance.footprintArea, 499.98, 'Four-storey floor plate');
+  closeTo(result.concepts[0].allowance.floorArea, 1_999.93, 'Four-storey gross floor area');
+});
+
+await scenario('Street setback and the height plane can both shape the outline', filedDeed, { storeys: 4, floorHeight: 4.5 }, (result, input) => {
+  verifyFits(result, input);
+  verifyRuleGeometry(result, input);
+  const rules = result.concepts[0].explanation.rules;
+  assert.equal(rules['street-setback'].status, 'shapes');
+  assert.equal(rules['street-height'].status, 'shapes');
+  assert.deepEqual(result.concepts[0].explanation.governs, ['study-limit']);
+});
+
+await scenario('Two footprint caps can govern together', [[-9.5, 0], [9.5, 0], [9.5, -12.01], [-9.5, -12.01]],
+  { use: 'house', storeys: 2, floorHeight: 3.3 }, (result, input) => {
+    verifyFits(result, input);
+    for (const concept of result.concepts) {
+      const explanation = concept.explanation;
+      assert.deepEqual(explanation.governs, ['layout', 'study-limit']);
+      assert.equal(explanation.rules.layout.status, 'governs');
+      assert.equal(explanation.rules['study-limit'].status, 'governs');
+      assert.equal(explanation.rules['private-setback'].status, 'shapes');
+      closeTo(explanation.footprintLimit, 150, 'Both ceilings are at the same floor plate');
+    }
+  });

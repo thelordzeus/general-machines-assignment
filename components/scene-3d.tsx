@@ -3,14 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { frontageRun } from '@/lib/geometry';
-import type { Concept, Evaluation, Point, Polygon, Region, Ring, Scenario, SiteContext } from '@/lib/types';
+import type { Concept, ElevatedPoint, Evaluation, Point, Polygon, Region, Ring, Scenario, SiteContext } from '@/lib/types';
 
 interface Props {
   context: SiteContext;
   scenario: Scenario;
   evaluation: Evaluation | null;
   concept: Concept | null;
+  overlay: RuleOverlay | null;
   showEnvelope: boolean;
   showContext: boolean;
   needsSiteReview: boolean;
@@ -49,9 +51,15 @@ function surface(group: THREE.Group, region: Region, color: string, height = 0, 
 }
 
 function trace(group: THREE.Group, ring: Ring, color: string, elevation: number | ((point: Point) => number), close = true, opacity = 1) {
-  const path = close ? [...cleanRing(ring), ring[0]] : ring;
-  const positions = path.map((point) => new THREE.Vector3(point[0], typeof elevation === 'number' ? elevation : elevation(point), -point[1]));
-  const geometry = new THREE.BufferGeometry().setFromPoints(positions);
+  const path = (close ? cleanRing(ring) : ring).map((point): ElevatedPoint => [
+    ...point, typeof elevation === 'number' ? elevation : elevation(point),
+  ]);
+  elevatedTrace(group, path, color, close, opacity);
+}
+
+function elevatedTrace(group: THREE.Group, path: ElevatedPoint[], color: string, close: boolean, opacity: number) {
+  const positions = path.map(([x, y, height]) => new THREE.Vector3(x, height, -y));
+  const geometry = new THREE.BufferGeometry().setFromPoints(close ? [...positions, positions[0]] : positions);
   const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
   group.add(line);
 }
@@ -66,7 +74,7 @@ function extrude(group: THREE.Group, polygon: Polygon, height: number, roof: str
   group.add(mesh);
 }
 
-function volume(group: THREE.Group, polygon: Polygon, roof: (point: Point) => number) {
+function volume(group: THREE.Group, polygon: Polygon, roof: (point: Point) => number, focusedRule: boolean) {
   const ringPoints = polygon.map(cleanRing);
   const points = ringPoints.flat();
   const [outer, ...holes] = ringPoints.map(vertices);
@@ -86,16 +94,45 @@ function volume(group: THREE.Group, polygon: Polygon, roof: (point: Point) => nu
       append(a, 0.09); append(b, 0.09); append(b, roof(b));
       append(a, 0.09); append(b, roof(b)); append(a, roof(a));
     }
-    trace(group, ring, '#8ae4db', (point) => roof(point) + 0.03, true, 0.7);
+    trace(group, ring, '#8ae4db', (point) => roof(point) + 0.03, true, focusedRule ? 0.35 : 0.7);
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(data, 3));
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-    color: '#5fcbba', opacity: 0.21, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    color: '#5fcbba', opacity: focusedRule ? 0.09 : 0.21, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   }));
   mesh.renderOrder = 2;
   group.add(mesh);
+}
+
+function drawRule(group: THREE.Group, overlay: RuleOverlay) {
+  const { color } = overlay;
+  if (overlay.kind === 'height') {
+    const { plane, cut, clearance, road } = overlay;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(plane.flatMap(([x, y, height]) => [x, height, -y]), 3));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      color, side: THREE.DoubleSide, transparent: true, opacity: 0.19, depthWrite: false,
+    }));
+    mesh.renderOrder = 3;
+    group.add(mesh);
+    elevatedTrace(group, plane, color, true, 0.85);
+    trace(group, road, color, 0.2, false);
+    if (cut) elevatedTrace(group, cut.map(([x, y, height]) => [x, y, height + 0.03]), color, false, 0.8);
+    if (clearance) elevatedTrace(group, clearance, '#fff0fc', false, 1);
+    return;
+  }
+  surface(group, overlay.region, color, 0.118, overlay.kind === 'ground' ? 0.48 : 0.27);
+  for (const ring of overlay.region.flat()) {
+    trace(group, ring, color, 0.145, true, 0.95);
+    if (overlay.kind === 'floors') {
+      for (let level = 1; level <= overlay.storeys; level++) {
+        trace(group, ring, color, level * overlay.height / overlay.storeys + 0.06, true, 0.95);
+      }
+    }
+  }
 }
 
 function free(group: THREE.Group) {
@@ -109,7 +146,7 @@ function free(group: THREE.Group) {
   group.clear();
 }
 
-export function Scene3D({ context, scenario, evaluation, concept, showEnvelope, showContext, needsSiteReview, center, frame, cameraReset, zoom, onUnavailable }: Props) {
+export function Scene3D({ context, scenario, evaluation, concept, overlay, showEnvelope, showContext, needsSiteReview, center, frame, cameraReset, zoom, onUnavailable }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const built = useRef<{
     environment: THREE.Group;
@@ -278,25 +315,26 @@ export function Scene3D({ context, scenario, evaluation, concept, showEnvelope, 
       for (const ring of water.flat()) trace(group, ring, '#8bd3d7', 0.12);
     }
 
-    if (evaluation && showEnvelope && evaluation.setbackRegion.length) {
+    if (evaluation?.explanation && showEnvelope && evaluation.setbackRegion.length) {
       trace(group, evaluation.road.far, '#e5b878', 0.09, false, 0.8);
       for (const ring of evaluation.setbackRegion.flat()) {
         trace(group, ring, '#a7c0ba', 0.115, true, 0.78);
-        if (!concept) trace(group, ring, '#a7c0ba', scenario.storeys * scenario.floorHeight, true, 0.55);
+        if (!concept) trace(group, ring, '#a7c0ba', evaluation.explanation.selectedHeight, true, 0.68);
       }
     }
 
     if (showEnvelope && concept) {
       for (const polygon of concept.allowance.region) {
-        volume(group, polygon, () => concept.allowance.height);
+        volume(group, polygon, () => concept.allowance.height, overlay !== null);
         for (let level = 1; level < scenario.storeys; level++) {
           for (const ring of polygon) trace(group, ring, '#8ae4db', level * scenario.floorHeight, true, 0.26);
         }
       }
     }
+    if (overlay) drawRule(group, overlay);
     repaint();
     return () => free(group);
-  }, [concept, evaluation, scenario, showEnvelope, needsSiteReview]);
+  }, [concept, evaluation, scenario, overlay, showEnvelope, needsSiteReview]);
 
   useEffect(() => {
     if (!built.current) return;

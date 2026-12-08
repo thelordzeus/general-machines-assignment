@@ -7,9 +7,11 @@ import {
   FileText, Layers3, Map, MapPin, Maximize, Minus, PencilLine, Plus, RotateCcw,
   SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
-import { areaOf, bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
+import { ruleOverlay } from '@/lib/envelope-overlay';
+import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { initialScenario, site, sources } from '@/lib/site';
-import type { BuildingUse, Check as RuleCheck, Concept, Evaluation, Point, Ring, Scenario, SiteContext } from '@/lib/types';
+import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
+import { EnvelopeRulesPanel } from './envelope-rules-panel';
 import { PlanView } from './plan-view';
 
 const Scene3D = dynamic(() => import('./scene-3d').then((module) => module.Scene3D), {
@@ -118,6 +120,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [webglError, setWebglError] = useState(false);
   const [active, setActive] = useState<Concept['id']>('courtyard');
   const [showEnvelope, setShowEnvelope] = useState(true);
+  const [selectedRule, setSelectedRule] = useState<EnvelopeRuleId | null>(null);
+  const [ruleBasis, setRuleBasis] = useState<RuleBasis>('example');
   const [showContext, setShowContext] = useState(true);
   const [vertex, setVertex] = useState(0);
   const [planCenter, setPlanCenter] = useState<Point>(filedCenter);
@@ -156,6 +160,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const evaluation = draft ? null : current?.data ?? null;
   const concept = evaluation?.concepts.find(({ id }) => id === active) ?? evaluation?.concepts[0] ?? null;
   const allowance = concept?.allowance;
+  const minimumOpen = allowance?.minimumOpenArea ?? evaluation?.explanation?.rules['open-space'].example.limit;
+  const basis = concept ? ruleBasis : 'example';
+  const overlay = showEnvelope && selectedRule && evaluation ? ruleOverlay(selectedRule, basis, evaluation, concept) : null;
   const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
   const mapCoverage = evaluation?.siteReview.mapCoverage;
   const needsSiteReview = waterOverlapArea > 0 || mapCoverage === 'outside' || mapCoverage === 'partial';
@@ -248,8 +255,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     setDraft(null);
     setDraftError('');
     setVertex(0);
+    selectRule(null);
+    setRuleBasis('example');
     setInputReset((previous) => previous + 1);
     fit(initialScenario.parcel);
+  }
+
+  function selectRule(rule: EnvelopeRuleId | null) {
+    setShowEnvelope(true);
+    setSelectedRule(rule);
   }
 
   return <>
@@ -271,7 +285,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <div><dt>Plot area</dt><dd>{evaluation ? format.format(evaluation.area) : '—'} <span>m²</span></dd></div>
           <div><dt>Confirmed public ROW</dt><dd>{fixed.format(site.frontageWidth)} <span>m</span></dd></div>
           <div><dt>Base FAR</dt><dd>{zoneApplies ? <>5 <span>: 1</span></> : '—'}</dd></div>
-          <div><dt>Open-space ratio</dt><dd>{zoneApplies ? <>6<span>% of GFA</span></> : '—'}</dd></div>
+          <div><dt>Minimum open ground</dt><dd>{minimumOpen != null ? <>{format.format(minimumOpen)} <span>m²</span></> : '—'}</dd></div>
         </dl>
       </section>
 
@@ -304,9 +318,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           </div>
 
           <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
-            {view === '3d' ? <Scene3D context={context} scenario={scenario} evaluation={evaluation} concept={concept}
+            {view === '3d' ? <Scene3D context={context} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
               showEnvelope={showEnvelope} showContext={showContext} needsSiteReview={needsSiteReview} center={cameraCenter} frame={frame} cameraReset={cameraReset} zoom={cameraZoom} onUnavailable={unavailable} /> :
-              <PlanView context={context} scenario={scenario} evaluation={evaluation} concept={concept} showEnvelope={showEnvelope} showContext={showContext}
+              <PlanView context={context} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay} showEnvelope={showEnvelope} showContext={showContext}
                 needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={frame} draft={draft} onPan={pan}
                 onSelectVertex={setVertex} onMoveVertex={moveVertex} onDrawPoint={drawPoint} />}
             <div className={`scene-label ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : 'Plot boundary')}</div>
@@ -323,13 +337,18 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <footer className="viewer-footer">
             <div className="legend">
               {concept && <span><i className={`key ${needsSiteReview ? 'key-review' : 'key-mass'}`} /> Concept</span>}
-              <label><input type="checkbox" checked={showEnvelope} onChange={(event) => setShowEnvelope(event.target.checked)} /><i className="key key-envelope" /> {allowance ? (needsSiteReview ? 'Study volume' : 'Allowed volume') : 'Setback and height limits'}</label>
+              <label><input type="checkbox" checked={showEnvelope} onChange={(event) => {
+                setShowEnvelope(event.target.checked);
+                if (!event.target.checked) setSelectedRule(null);
+              }} /><i className="key key-envelope" /> {allowance ? (needsSiteReview ? 'Study volume' : 'Allowed volume') : 'Setback and height limits'}</label>
+              {allowance && showEnvelope && <span><i className="key key-outline" /> Setback + height outline</span>}
               <label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label>
               {waterOverlapArea > 0 && <span><i className="key key-water" /> Water overlap</span>}
+              {overlay && <span className="legend-focus"><i className="key" style={{ backgroundColor: overlay.color }} /> {overlay.label}</span>}
             </div>
             <span className="viewer-provenance">{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span>
           </footer>
-          {allowance && evaluation?.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label={needsSiteReview ? 'Study volume for site review' : 'Allowed volume at the selected height'}>
+          {allowance && evaluation?.explanation && evaluation.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label={needsSiteReview ? 'Study volume for site review' : 'Allowed volume at the selected height'}>
             <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example allowed volume'}</h3><p>{format.format(allowance.height)} m high · {allowance.limitingRule} governs footprint</p></div>
             <dl>
               <div><dt>Floor plate</dt><dd>{fixed.format(allowance.footprintArea)} m²</dd></div>
@@ -338,18 +357,18 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
               <div><dt>Planting reserve</dt><dd>{format.format(allowance.minimumPlantedArea)} m²</dd></div>
             </dl>
             <dl aria-label="Rule limits" className="allowance-limits">
-              <div><dt>Setback and height area</dt><dd>{format.format(areaOf(evaluation.setbackRegion))} m²</dd></div>
+              <div><dt>Setback and height area</dt><dd>{format.format(evaluation.explanation.geometricArea)} m²</dd></div>
               <div><dt>Open-space coverage cap</dt><dd>{format.format(evaluation.openSpaceCoverageLimit)} m²</dd></div>
               <div><dt>Minimum open ground</dt><dd>{format.format(allowance.minimumOpenArea)} m²</dd></div>
               <div><dt>FAR cap</dt><dd>{format.format(evaluation.maxFloorArea)} m²</dd></div>
             </dl>
             <p className="allowance-note">The thin outline marks the setback and height area.</p>
           </section>}
-          {showEnvelope && evaluation?.status === 'no-fit' && evaluation.frontSetback !== null && evaluation.privateSetback !== null && evaluation.heightLimit !== null &&
+          {showEnvelope && evaluation?.status === 'no-fit' && evaluation.explanation && evaluation.frontSetback !== null && evaluation.privateSetback !== null && evaluation.heightLimit !== null &&
             <section className="allowance-summary" aria-label="Setback and height limits">
-              <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {format.format(scenario.storeys * scenario.floorHeight)} m</p></div>
+              <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {format.format(evaluation.explanation.selectedHeight)} m</p></div>
               <dl>
-                <div><dt>Setback and height area</dt><dd>{format.format(areaOf(evaluation.setbackRegion))} m²</dd></div>
+                <div><dt>Setback and height area</dt><dd>{format.format(evaluation.explanation.geometricArea)} m²</dd></div>
                 <div><dt>Modeled height ceiling</dt><dd>{fixed.format(evaluation.heightLimit)} m</dd></div>
                 <div><dt>Front setback</dt><dd>{format.format(evaluation.frontSetback)} m</dd></div>
                 <div><dt>Private-edge setback</dt><dd>{format.format(evaluation.privateSetback)} m</dd></div>
@@ -358,41 +377,45 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             </section>}
         </section>
 
-        <aside className="card settings" aria-labelledby="settings-title">
-          <header className="panel-heading"><div className="panel-title"><SlidersHorizontal /><h2 id="settings-title">Design inputs</h2></div><button className="icon-button" onClick={reset} aria-label="Reset all design inputs" title="Reset inputs"><RotateCcw /></button></header>
+        <div className="workspace-sidebar">
+          <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
+            onSelect={selectRule} onBasis={setRuleBasis} />
+          <aside className="card settings" aria-labelledby="settings-title">
+            <header className="panel-heading"><div className="panel-title"><SlidersHorizontal /><h2 id="settings-title">Design inputs</h2></div><button className="icon-button" onClick={reset} aria-label="Reset all design inputs" title="Reset inputs"><RotateCcw /></button></header>
 
-          <div className="settings-body">
-            <div className="field"><label htmlFor="building-use">Residential use</label><div className="select-field"><select id="building-use" value={scenario.use} onChange={(event) => changeUse(event.target.value as BuildingUse)}>
-              <option value="apartments">Low-rise apartments</option><option value="house">Detached house</option>
-            </select><ChevronDown /></div></div>
-
-            <div className="field-grid">
-              <div className="field"><label htmlFor="storeys">Storeys</label><div className="select-field"><select id="storeys" value={scenario.storeys} onChange={(event) => change('storeys', Number(event.target.value))}>
-                {(scenario.use === 'house' ? [1, 2] : [1, 2, 3, 4]).map((value) => <option key={value} value={value}>{value}</option>)}
+            <div className="settings-body">
+              <div className="field"><label htmlFor="building-use">Residential use</label><div className="select-field"><select id="building-use" value={scenario.use} onChange={(event) => changeUse(event.target.value as BuildingUse)}>
+                <option value="apartments">Low-rise apartments</option><option value="house">Detached house</option>
               </select><ChevronDown /></div></div>
-              <div className="field"><label htmlFor="floor-height">Floor-to-floor</label><NumberField key={inputReset} id="floor-height" unit="m" value={scenario.floorHeight} min={2.6} max={4.5} step={0.1} onChange={(value) => change('floorHeight', value)} /></div>
+
+              <div className="field-grid">
+                <div className="field"><label htmlFor="storeys">Storeys</label><div className="select-field"><select id="storeys" value={scenario.storeys} onChange={(event) => change('storeys', Number(event.target.value))}>
+                  {(scenario.use === 'house' ? [1, 2] : [1, 2, 3, 4]).map((value) => <option key={value} value={value}>{value}</option>)}
+                </select><ChevronDown /></div></div>
+                <div className="field"><label htmlFor="floor-height">Floor-to-floor</label><NumberField key={inputReset} id="floor-height" unit="m" value={scenario.floorHeight} min={2.6} max={4.5} step={0.1} onChange={(value) => change('floorHeight', value)} /></div>
+              </div>
+
+              <div className="field scale-field"><div className="range-label"><label htmlFor="footprint-scale">Footprint scale</label><output htmlFor="footprint-scale">{Math.round(scenario.scale * 100)}%</output></div>
+                <input type="range" id="footprint-scale" min={0.6} max={1.4} step={0.02} value={scenario.scale} onChange={(event) => change('scale', Number(event.target.value))} />
+              </div>
+
+              <div className="field-row"><div className="field"><label htmlFor="frontage">Frontage edge</label><div className="select-field"><select id="frontage" value={scenario.frontage} onChange={(event) => change('frontage', Number(event.target.value))}>
+                {scenario.parcel.map((_, i) => <option key={i} value={i}>{i === 0 && filedOutline ? 'North · Soi 62' : `Edge ${i + 1} · scenario`}</option>)}
+              </select><ChevronDown /></div></div><div className="field"><label htmlFor="road-width">Road width</label><NumberField key={inputReset} id="road-width" unit="m" value={scenario.roadWidth} min={2} max={40} step={0.25} onChange={(value) => change('roadWidth', value)} />
+                <p className="field-hint">{filedRoad ? 'Confirmed frontage' : `Scenario width · ${scenarioWidth.format(scenario.roadWidth)} m`}</p></div></div>
+
+              <div className="setback-summary"><div><span>Front setback</span><strong>{evaluation?.frontSetback != null ? `${format.format(evaluation.frontSetback)} m` : '—'}</strong></div><div><span>Private edges</span><strong>{evaluation?.privateSetback != null ? `${format.format(evaluation.privateSetback)} m` : '—'}</strong></div></div>
+
+              {view === 'plan' && !draft && <div className="vertex-actions">
+                <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
+                <button className="icon-button" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
+                <button className="icon-button" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
+              </div>}
             </div>
 
-            <div className="field scale-field"><div className="range-label"><label htmlFor="footprint-scale">Footprint scale</label><output htmlFor="footprint-scale">{Math.round(scenario.scale * 100)}%</output></div>
-              <input type="range" id="footprint-scale" min={0.6} max={1.4} step={0.02} value={scenario.scale} onChange={(event) => change('scale', Number(event.target.value))} />
-            </div>
-
-            <div className="field-row"><div className="field"><label htmlFor="frontage">Frontage edge</label><div className="select-field"><select id="frontage" value={scenario.frontage} onChange={(event) => change('frontage', Number(event.target.value))}>
-              {scenario.parcel.map((_, i) => <option key={i} value={i}>{i === 0 && filedOutline ? 'North · Soi 62' : `Edge ${i + 1} · scenario`}</option>)}
-            </select><ChevronDown /></div></div><div className="field"><label htmlFor="road-width">Road width</label><NumberField key={inputReset} id="road-width" unit="m" value={scenario.roadWidth} min={2} max={40} step={0.25} onChange={(value) => change('roadWidth', value)} />
-              <p className="field-hint">{filedRoad ? 'Confirmed frontage' : `Scenario width · ${scenarioWidth.format(scenario.roadWidth)} m`}</p></div></div>
-
-            <div className="setback-summary"><div><span>Front setback</span><strong>{evaluation?.frontSetback != null ? `${format.format(evaluation.frontSetback)} m` : '—'}</strong></div><div><span>Private edges</span><strong>{evaluation?.privateSetback != null ? `${format.format(evaluation.privateSetback)} m` : '—'}</strong></div></div>
-
-            {view === 'plan' && !draft && <div className="vertex-actions">
-              <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
-              <button className="icon-button" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
-              <button className="icon-button" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
-            </div>}
-          </div>
-
-          <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed frontage. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
-        </aside>
+            <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed frontage. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
+          </aside>
+        </div>
       </div>
 
       <section className="concept-section" aria-labelledby="concepts-title" aria-busy={pending}>
@@ -415,6 +438,10 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <a href={sources.planningLaw} target="_blank" rel="noreferrer">2013 Bangkok plan, §14 <ArrowUpRight /></a>
           <a href={sources.buildingLaw} target="_blank" rel="noreferrer">Bangkok building ordinance <ArrowUpRight /></a>
           <a href={sources.nationalLaw} target="_blank" rel="noreferrer">Ministerial Regulation 55 <ArrowUpRight /></a>
+        </div>
+        <div id="study-scope" className="study-scope">
+          <h3>Modeled residential study scope</h3>
+          <p>The app studies low-rise apartments below 23 m and 2,000 m² gross floor area, with a 1,000 m² cap at 15 m and higher. It models detached houses up to two storeys, 8 m and 300 m². Each example also needs connected ground within the setback and height outline after allowing for paving.</p>
         </div>
       </section>
     </main>

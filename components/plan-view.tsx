@@ -2,6 +2,7 @@
 
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
+import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { frontageRun } from '@/lib/geometry';
 import type { Concept, Evaluation, Point, Region, Ring, Scenario, SiteContext } from '@/lib/types';
 
@@ -11,6 +12,19 @@ function path(ring: Ring) {
 
 function regionPath(region: Region) {
   return region.flatMap((polygon) => polygon.map(path)).join(' ');
+}
+
+function RuleHighlight({ overlay }: { overlay: RuleOverlay }) {
+  const coordinates = (points: readonly (readonly [number, number, ...number[]])[]) => points.map(([x, y]) => `${x},${-y}`).join(' ');
+  return <g data-rule-overlay={overlay.kind} aria-hidden="true" pointerEvents="none">
+    {overlay.kind === 'height' ? <>
+      <polygon points={coordinates(overlay.plane)} fill={overlay.color} fillOpacity=".19" stroke={overlay.color} strokeWidth=".3" />
+      <polyline points={coordinates(overlay.road)} fill="none" stroke={overlay.color} strokeWidth=".66" />
+      {overlay.cut && <polyline points={coordinates(overlay.cut)} fill="none" stroke="#f0dff9" strokeDasharray="1.5 1" strokeWidth=".42" />}
+      {overlay.clearance && <circle cx={overlay.clearance[0][0]} cy={-overlay.clearance[0][1]} r=".7" fill="#fff0fc" />}
+    </> : <path d={regionPath(overlay.region)} fillRule="evenodd" fill={overlay.color}
+      fillOpacity={overlay.kind === 'ground' ? '.43' : '.16'} stroke={overlay.color} strokeWidth=".42" />}
+  </g>;
 }
 
 const MapContext = memo(function MapContext({ context }: { context: SiteContext }) {
@@ -30,6 +44,7 @@ interface Props {
   scenario: Scenario;
   evaluation: Evaluation | null;
   concept: Concept | null;
+  overlay: RuleOverlay | null;
   showEnvelope: boolean;
   showContext: boolean;
   needsSiteReview: boolean;
@@ -53,7 +68,7 @@ const directions: Record<string, Point> = {
 };
 
 export function PlanView({
-  context, scenario, evaluation, concept, showEnvelope, showContext, needsSiteReview, selectedVertex, zoom,
+  context, scenario, evaluation, concept, overlay, showEnvelope, showContext, needsSiteReview, selectedVertex, zoom,
   center, frame, draft, onPan, onSelectVertex, onMoveVertex, onDrawPoint,
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
@@ -196,6 +211,7 @@ export function PlanView({
         stroke={needsSiteReview ? '#f8dfa8' : '#e3fff0'} strokeWidth=".45" aria-hidden="true" />}
       {evaluation && <line x1={evaluation.road.far[0][0]} y1={-evaluation.road.far[0][1]} x2={evaluation.road.far[1][0]} y2={-evaluation.road.far[1][1]}
         stroke="#efc17e" strokeWidth=".35" strokeDasharray="2 1" aria-hidden="true" />}
+      {overlay && <RuleHighlight overlay={overlay} />}
       <line x1={ax} y1={-ay} x2={bx} y2={-by} stroke="#efc17e" strokeWidth=".65" aria-hidden="true" />
       {scenario.parcel.map(([x, y], index) => <g key={index}>
         <circle cx={x} cy={-y} r={(selectedVertex === index ? 5 : 3) * metresPerPixel} fill={selectedVertex === index ? '#f3bc71' : '#e5f6e7'}

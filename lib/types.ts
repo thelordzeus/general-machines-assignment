@@ -42,6 +42,53 @@ export interface Concept {
   accessLane: Ring | null;
   checks: Check[];
   allowance: MassingAllowance;
+  explanation: ConceptExplanation;
+}
+
+export type SpatialRuleId = 'street-setback' | 'private-setback' | 'street-height';
+export type FootprintRuleId = 'layout' | 'far' | 'open-space' | 'planting' | 'study-limit';
+export type EnvelopeRuleId = SpatialRuleId | FootprintRuleId;
+export type RuleBasis = 'example' | 'concept';
+export type RuleStatus = 'shapes' | 'governs' | 'headroom' | 'unavailable';
+
+export interface RuleReading {
+  limit: number | null;
+  used: number | null;
+  margin: number | null;
+}
+
+export interface RuleResult {
+  status: RuleStatus;
+  footprintLimit: number | null;
+  example: RuleReading;
+  concept: RuleReading;
+}
+
+export type RuleResults = Record<EnvelopeRuleId, RuleResult>;
+export type ElevatedPoint = [x: number, y: number, height: number];
+export type HeightPlane = [ElevatedPoint, ElevatedPoint, ElevatedPoint, ElevatedPoint];
+export type ElevatedLine = [ElevatedPoint, ElevatedPoint];
+
+export interface EnvelopeExplanation {
+  storeys: number;
+  selectedHeight: number;
+  geometricArea: number;
+  streetStrip: Region;
+  privateStrip: Region;
+  heightPlane: HeightPlane;
+  heightCut: ElevatedLine | null;
+  rules: RuleResults;
+}
+
+export interface ConceptExplanation {
+  rules: RuleResults;
+  governs: FootprintRuleId[];
+  footprintLimit: number;
+  layoutArea: Region;
+  openGround: Region;
+  exampleOpenGround: Region;
+  examplePlanting: Region;
+  heightViews: Record<RuleBasis, { plane: HeightPlane; clearance: ElevatedLine }>;
 }
 
 export interface MassingAllowance {
@@ -79,6 +126,7 @@ export interface Evaluation {
   buildableArea: number | null;
   heightLimit: number | null;
   setbackRegion: Region;
+  explanation: EnvelopeExplanation | null;
   siteReview: SiteReview;
   mode: 'filed' | 'scenario';
   road: {
