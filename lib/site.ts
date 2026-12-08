@@ -2,6 +2,8 @@ import type { Ring, Scenario } from './types';
 
 const eia = 'https://eia.onep.go.th/services/web//doc/download-eia?id=8980';
 const bma = 'https://cpudgiapp.bangkok.go.th/arcgis/rest/services';
+const bangkokPlan = '/sources/bangkok-plan-2013.pdf';
+const bangkokOrdinance = '/sources/bangkok-building-ordinance-2001.pdf';
 export const sources = {
   area: `${eia}#page=1298`,
   road: `${eia}#page=1316`,
@@ -11,11 +13,13 @@ export const sources = {
   roadInventory: `${bma}/ROAD/ROAD_BMA/FeatureServer/1/query?objectIds=9082&outFields=ROAD_NAME%2CROAD_WIDTH%2CSURFACE_WIDTH&returnGeometry=false&f=pjson`,
   zoneGeometry: `${bma}/GI_Platform/BMAGI_Planing/MapServer/1/query?objectIds=337&outFields=OBJECTID%2CLUP_SUBZON&outSR=4326&f=geojson`,
   basemap: `${bma}/Basemap_Service/CPUD_Basemap_2568/MapServer`,
-  planningLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/tk10.pdf#page=29',
-  buildingLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=15',
-  sideLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=16',
-  parkingLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=27',
-  accessLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=29',
+  planningLaw: `${bangkokPlan}#page=27`,
+  planningRatios: `${bangkokPlan}#page=29`,
+  buildingLaw: `${bangkokOrdinance}#page=14`,
+  openSpaceLaw: `${bangkokOrdinance}#page=15`,
+  sideLaw: `${bangkokOrdinance}#page=16`,
+  parkingLaw: `${bangkokOrdinance}#page=27`,
+  accessLaw: `${bangkokOrdinance}#page=29`,
   nationalLaw: 'https://infocenter.oic.go.th/upload/cms/1792382006_7336.pdf',
 };
 

@@ -259,7 +259,11 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <a href={source.url} target="_blank" rel="noreferrer">{source.name}<ArrowUpRight /></a><p>{source.description}</p>
           {'detail' in source && <a className="source-secondary" href={source.detail.url} target="_blank" rel="noreferrer">{source.detail.name}<ArrowUpRight /></a>}
         </div>)}</div>
-        <div className="law-links"><a href={sources.planningLaw} target="_blank" rel="noreferrer">2013 Bangkok plan, §13 <ArrowUpRight /></a><a href={sources.buildingLaw} target="_blank" rel="noreferrer">Bangkok building ordinance <ArrowUpRight /></a><a href={sources.nationalLaw} target="_blank" rel="noreferrer">Ministerial Regulation 55 <ArrowUpRight /></a></div>
+        <div className="law-links">
+          <a href={sources.planningLaw} target="_blank" rel="noreferrer">2013 Bangkok plan, §14 <ArrowUpRight /></a>
+          <a href={sources.buildingLaw} target="_blank" rel="noreferrer">Bangkok building ordinance <ArrowUpRight /></a>
+          <a href={sources.nationalLaw} target="_blank" rel="noreferrer">Ministerial Regulation 55 <ArrowUpRight /></a>
+        </div>
       </section>
     </main>
   </>;
