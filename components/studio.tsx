@@ -401,7 +401,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           {draft && <div className="draw-actions">
             <button type="button" className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
             <button type="button" className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
-            <button type="button" className="button" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
+            <button type="button" className="button cancel-draw" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
           </div>}
         </div>}
       </div>

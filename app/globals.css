@@ -62,6 +62,9 @@ svg { flex-shrink: 0; }
 .viewer-status.viewer-warning p { color: #f6e5ca; }
 .draw-actions { display: flex; align-items: center; gap: 5px; }
 .draw-actions .finish-draw { color: #164638; background: #d9ede6; }
+.draw-actions .cancel-draw { color: #eef8f7; background: #d8eeed15; border-color: #b7d1d45c; }
+.draw-actions .cancel-draw:hover { color: #f6fbfb; background: #d8eeed2b; border-color: #b7d1d489; }
+.draw-actions .cancel-draw:focus-visible { outline-color: #a2ded4; }
 .draw-actions button { min-height: 34px; }
 
 .map-bottom { position: absolute; z-index: 1; left: var(--edge); bottom: calc(var(--map-bottom) + var(--edge)); max-width: min(610px, calc(100% - var(--map-right) - 90px)); display: grid; justify-items: start; gap: 5px; pointer-events: none; }
