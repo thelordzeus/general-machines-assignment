@@ -1,0 +1,104 @@
+import * as THREE from 'three';
+import { signedArea } from '@/lib/geometry';
+import type { ContextBuilding, ElevatedPoint, Point, Ring } from '@/lib/types';
+
+const palette = ['#8b98a2', '#a0a6a8', '#798b9b', '#94a1a8', '#b1aaa0', '#879398'].map((hex) => new THREE.Color(hex));
+const unknown = new THREE.Color('#636f78');
+
+function openRing(ring: Ring) {
+  const [x, y] = ring[0];
+  const last = ring[ring.length - 1];
+  return last[0] === x && last[1] === y ? ring.slice(0, -1) : ring;
+}
+
+// Bake the static city into one mesh and two line layers. The study overlays can redraw independently.
+export function cityBuildings(buildings: ContextBuilding[]) {
+  const group = new THREE.Group();
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const roofEdges: number[] = [];
+  const courses: number[] = [];
+
+  function vertex([x, y]: Point, height: number, color: THREE.Color) {
+    positions.push(x, height, -y);
+    colors.push(color.r, color.g, color.b);
+  }
+
+  for (const building of buildings) {
+    const height = building.height ?? (building.storeys ? building.storeys * 3.1 : 3.2);
+    const levels = Math.max(1, Math.min(24, Math.round(building.storeys ?? height / 3.4)));
+    const roof = building.height === null ? unknown : palette[building.id % palette.length];
+    for (const polygon of building.shape) {
+      const rings = polygon.map(openRing);
+      const [outer, ...holes] = rings.map((ring) => ring.map(([x, y]) => new THREE.Vector2(x, y)));
+      const points = rings.flat();
+      for (const triangle of THREE.ShapeUtils.triangulateShape(outer, holes)) {
+        for (const index of triangle) vertex(points[index], height, roof);
+      }
+
+      for (const ring of rings) {
+        const winding = Math.sign(signedArea(ring));
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i];
+          const b = ring[(i + 1) % ring.length];
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const length = Math.hypot(dx, dy);
+          if (length < 0.025) continue;
+
+          const nx = winding * dy / length;
+          const ny = -winding * dx / length;
+          const light = Math.max(0, nx * -.75 + ny * .66);
+          const wall = roof.clone().multiplyScalar(0.46 + 0.28 * light);
+          const base = wall.clone().multiplyScalar(0.54);
+          const grade = 0.035;
+          vertex(a, grade, base); vertex(b, grade, base); vertex(b, height, wall);
+          vertex(a, grade, base); vertex(b, height, wall); vertex(a, height, wall);
+
+          roofEdges.push(a[0], height + 0.033, -a[1], b[0], height + 0.033, -b[1]);
+          for (let floor = 1; floor < levels; floor++) {
+            const y = height * floor / levels;
+            courses.push(a[0] + nx * .025, y, -a[1] - ny * .025, b[0] + nx * .025, y, -b[1] - ny * .025);
+          }
+        }
+      }
+    }
+  }
+
+  const mesh = new THREE.BufferGeometry();
+  mesh.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  mesh.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  group.add(new THREE.Mesh(mesh, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })));
+  group.add(mapLines(roofEdges, '#b0bec7', 0.62), mapLines(courses, '#9aaebc', 0.29));
+  return group;
+}
+
+function mapLines(positions: number[], color: string, opacity: number) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  return new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, opacity, transparent: true, depthWrite: false, toneMapped: false }));
+}
+
+export function mapEdges(paths: Ring[], color: string, height: number, opacity: number, dashed = false) {
+  const positions: number[] = [];
+  const append = ([x, y, z]: ElevatedPoint) => positions.push(x, z, -y);
+  for (const path of paths) {
+    for (let i = 1; i < path.length; i++) {
+      const [ax, ay] = path[i - 1];
+      const [bx, by] = path[i];
+      const length = Math.hypot(bx - ax, by - ay);
+      if (!dashed || length < 4) {
+        append([ax, ay, height]);
+        append([bx, by, height]);
+        continue;
+      }
+      for (let offset = 0; offset < length; offset += 5.4) {
+        const start = offset / length;
+        const end = Math.min(offset + 2.6, length) / length;
+        append([ax + (bx - ax) * start, ay + (by - ay) * start, height]);
+        append([ax + (bx - ax) * end, ay + (by - ay) * end, height]);
+      }
+    }
+  }
+  return mapLines(positions, color, opacity);
+}

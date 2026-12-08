@@ -1,16 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, MouseEvent } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  ArrowUp, ArrowUpRight, Box, Check, ChevronDown, CircleAlert, Clock3,
-  FileText, Layers3, Map, MapPin, Maximize, Minus, PencilLine, Plus, RotateCcw,
+  ArrowUp, ArrowUpRight, Box, Check, ChevronDown, ChevronUp, CircleAlert, Clock3, Compass,
+  Crosshair, Layers3, Map, MapPin, Minus, PanelRightClose, PanelRightOpen, PencilLine, Plus, RotateCcw,
   SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { initialScenario, site, sources } from '@/lib/site';
-import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
+import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
 import { EnvelopeRulesPanel } from './envelope-rules-panel';
 import { PlanView } from './plan-view';
 
@@ -100,12 +101,14 @@ function ConceptPanel({ concept, active, needsSiteReview, onSelect }: {
 const sourceCards = [
   { name: 'District frontage letter', description: '22 October 2018. Confirms the 6.00 m public right-of-way at deed 3128.', url: sources.road },
   { name: 'Planning office letter', description: '18 October 2018. Confirms Yo.7-10 for the deed.', url: sources.zoning },
-  { name: 'Site plan and deed area', description: 'The filed plan gives the 83.87 m frontage. The Land Office records 5,364 m².', url: sources.plan, detail: { name: 'Land Office letter', url: sources.area } },
-  { name: 'Bangkok map layers', description: 'BMA 2025 footprints, roads and water. Existing heights come from recorded values.', url: sources.basemap, detail: { name: 'Yo.7-10 polygon', url: sources.zoneGeometry } },
+  { name: 'Site plan and deed area', description: 'The filed plan for The Excel Ladprao–Sutthisan gives the 83.87 m frontage. The Land Office records 5,364 m².', url: sources.plan, detail: { name: 'Land Office letter', url: sources.area } },
+  { name: 'Bangkok map layers', description: 'BMA 2025 footprints, roads, water and recorded building heights. Façade and roof-edge details are stylized. Where heights are missing, the map shows indicative volumes. Exploration uses a wider display extract.', url: sources.basemap, detail: { name: 'Yo.7-10 polygon', url: sources.zoneGeometry } },
 ] as const;
 
 const filedCenter: Point = [-3, -30];
 const filedFrame: Point = [205, 130];
+const handheld = '(max-width: 820px), (max-width: 960px) and (max-height: 540px)';
+const panelSections = [['envelope', 'Envelope'], ['design-inputs', 'Inputs'], ['concepts', 'Concepts'], ['sources', 'Sources']] as const;
 const bounded = (value: number) => Math.min(maxCoordinate, Math.max(-maxCoordinate, value));
 const snapPoint = ([x, y]: Point): Point => [
   Math.round(bounded(x) * editorCoordinateScale) / editorCoordinateScale,
@@ -114,10 +117,17 @@ const snapPoint = ([x, y]: Point): Point => [
 
 export function Studio({ context, initialEvaluation }: { context: SiteContext; initialEvaluation: Evaluation }) {
   const viewer = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const mapShell = useRef<HTMLElement>(null);
   const [scenario, setScenario] = useState<Scenario>(initialScenario);
   const [result, setResult] = useState<{ scenario: Scenario; data?: Evaluation; error?: string }>({ scenario: initialScenario, data: initialEvaluation });
   const [view, setView] = useState<'3d' | 'plan'>('3d');
   const [webglError, setWebglError] = useState(false);
+  const [neighborhood, setNeighborhood] = useState<MapContext | null>(null);
+  const [exploring, setExploring] = useState(false);
+  const [panelHidden, setPanelHidden] = useState(false);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [mapInset, setMapInset] = useState<Point>([0, 0]);
   const [active, setActive] = useState<Concept['id']>('courtyard');
   const [showEnvelope, setShowEnvelope] = useState(true);
   const [selectedRule, setSelectedRule] = useState<EnvelopeRuleId | null>(null);
@@ -134,7 +144,44 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [draft, setDraft] = useState<Ring | null>(null);
   const [draftError, setDraftError] = useState('');
 
-  const unavailable = useCallback(() => { setView('plan'); setWebglError(true); }, []);
+  const unavailable = useCallback(() => { setView('plan'); setWebglError(true); setExploring(false); }, []);
+  const panelOpen = !panelHidden && !exploring;
+  const city = neighborhood ?? context;
+  const neighborhoodView = useMemo(() => {
+    const { left, right, bottom, top } = bounds(city.coverage);
+    return { center: [(left + right) / 2, (bottom + top) / 2] as Point, frame: [(right - left) * .92, (top - bottom) * .86] as Point };
+  }, [city]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/maps/soi-62-neighborhood.json', { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) return;
+      const map: MapContext = await response.json();
+      if (!controller.signal.aborted && map.buildings.length > 0 && map.coverage.length >= 4) setNeighborhood(map);
+    }).catch(() => { /* The local site extract remains available. */ });
+    return () => controller.abort();
+  }, []);
+
+  useLayoutEffect(() => {
+    const shell = mapShell.current;
+    if (!shell) return;
+    const mobile = window.matchMedia(handheld);
+    function measure() {
+      if (!shell) return;
+      const bounds = shell.getBoundingClientRect();
+      const details = panel.current?.getBoundingClientRect();
+      const dockedRight = !mobile.matches || (details && details.width < bounds.width * .75);
+      const right = panelOpen && details && dockedRight ? Math.round(bounds.right - details.left) : 0;
+      const bottom = panelOpen && details && !dockedRight ? Math.round(bounds.bottom - details.top) : 0;
+      setMapInset((previous) => previous[0] === right && previous[1] === bottom ? previous : [right, bottom]);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(shell);
+    if (panel.current) observer.observe(panel.current);
+    mobile.addEventListener('change', measure);
+    return () => { observer.disconnect(); mobile.removeEventListener('change', measure); };
+  }, [panelOpen]);
 
   useEffect(() => {
     if (scenario === initialScenario) return;
@@ -162,7 +209,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const allowance = concept?.allowance;
   const minimumOpen = allowance?.minimumOpenArea ?? evaluation?.explanation?.rules['open-space'].example.limit;
   const basis = concept ? ruleBasis : 'example';
-  const overlay = showEnvelope && selectedRule && evaluation ? ruleOverlay(selectedRule, basis, evaluation, concept) : null;
+  const overlay = useMemo(() => showEnvelope && selectedRule && evaluation ? ruleOverlay(selectedRule, basis, evaluation, concept) : null,
+    [showEnvelope, selectedRule, evaluation, concept, basis]);
   const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
   const mapCoverage = evaluation?.siteReview.mapCoverage;
   const needsSiteReview = waterOverlapArea > 0 || mapCoverage === 'outside' || mapCoverage === 'partial';
@@ -223,7 +271,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
   function changeZoom(factor: number) {
     const previous = view === 'plan' ? planZoom : cameraZoom;
-    const zoom = Math.min(2.75, Math.max(0.5, previous * factor));
+    const zoom = Math.min(view === 'plan' ? 2.75 : 4, Math.max(0.5, previous * factor));
     if (view === '3d') { setCameraZoom(zoom); return; }
     if (!draft && zoom > previous) {
       const [x, y] = scenario.parcel[vertex];
@@ -266,88 +314,155 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     setSelectedRule(rule);
   }
 
-  return <>
-    <header className="app-header">
-      <div className="shell header-inner">
-        <a className="brand" href="/" aria-label="Bangkok Envelope home"><span className="brand-mark"><Layers3 /></span> Bangkok Envelope</a>
-        <a href="#sources" className="header-link"><FileText /> Project sources <ArrowUpRight className="outward" /></a>
-      </div>
-    </header>
+  function editPlot() {
+    setView('plan');
+    setSheetExpanded(false);
+  }
 
-    <main className="shell">
-      <section className="project-overview" aria-labelledby="project-name">
-        <div>
-          <div className="location"><MapPin /> Wang Thonglang, Bangkok</div>
-          <h1 id="project-name">Soi Lat Phrao 62</h1>
-          <div className="project-tags"><span className={`pill ${evaluation?.status === 'outside-zone' ? 'pill-fail' : 'zone-pill'}`}>{evaluation?.status === 'outside-zone' ? 'Outside Yo.7-10' : 'Yo.7-10'}</span><span>{filedOutline ? 'Deed 3128' : 'Reference deed 3128'}</span><span className="tag-separator" /> <span>The Excel Ladprao–Sutthisan</span></div>
+  function startDraw() {
+    editPlot();
+    setDraft([]);
+    setDraftError('');
+  }
+
+  function toggleExplore() {
+    if (exploring) {
+      setExploring(false);
+      fit();
+    } else {
+      setView('3d');
+      setCameraZoom(1);
+      setExploring(true);
+    }
+  }
+
+  function resetView() {
+    if (exploring) {
+      setCameraZoom(1);
+      setCameraReset((count) => count + 1);
+    } else fit(draft?.length ? draft : scenario.parcel);
+  }
+
+  function jumpToSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
+    event.preventDefault();
+    setSheetExpanded(true);
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: 'start' }));
+  }
+
+  const layoutStyle = { '--map-right': `${mapInset[0]}px`, '--map-bottom': `${mapInset[1]}px` } as CSSProperties;
+
+  return <main className="map-workspace" ref={mapShell} style={layoutStyle}>
+    <section className="viewer" aria-label="Site model" tabIndex={-1} ref={viewer}>
+      <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
+        {view === '3d' ? <Scene3D context={city} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
+          showEnvelope={showEnvelope} showContext={showContext} exploring={exploring} needsSiteReview={needsSiteReview}
+          center={exploring ? neighborhoodView.center : cameraCenter} frame={exploring ? neighborhoodView.frame : frame} inset={mapInset}
+          cameraReset={cameraReset} zoom={cameraZoom} onZoom={setCameraZoom} onUnavailable={unavailable} /> :
+          <PlanView context={context} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay} showEnvelope={showEnvelope} showContext={showContext}
+            needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={frame} draft={draft} onPan={pan}
+            onSelectVertex={setVertex} onMoveVertex={moveVertex} onDrawPoint={drawPoint} />}
+        {view === 'plan' && <div className="north-mark" aria-label="North up"><span>N</span><ArrowUp /></div>}
+      </div>
+
+      <div className="map-top">
+        <a className="map-brand map-glass" href="/" aria-label="Bangkok Envelope home"><span className="brand-mark"><Layers3 /></span><span>Bangkok Envelope</span></a>
+        <div className="map-toolbar map-glass" role="group" aria-label="Site view">
+          {exploring ? <button type="button" className="return-site" onClick={toggleExplore}><Crosshair /> Back to site</button> : <>
+            <button type="button" disabled={webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'} aria-label="3D view"><Box /> 3D</button>
+            <button type="button" onClick={editPlot} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
+            <button type="button" onClick={toggleExplore} disabled={webglError || draft !== null}><Compass /> Explore</button>
+            {!draft && <button type="button" className="draw-plot" onClick={startDraw}><PencilLine /> Draw plot</button>}
+          </>}
         </div>
+
+        {exploring ? <div className="explore-caption map-glass" aria-live="polite">
+          <strong>Explore Wang Thonglang</strong>
+          <span>{format.format(city.buildings.length)} mapped buildings · BMA 2025</span>
+        </div> : <div className={`viewer-status map-glass ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
+          <div className="viewer-status-copy" role={(!draft && current?.error) || draftError ? 'alert' : 'status'}>
+            <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : current?.error ? 'Outline needs attention'
+              : evaluation?.status === 'outside-zone' ? 'Outside the supported zone' : noFit ? 'No fitting model'
+              : needsSiteReview ? 'Site review required' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
+            {problem && <p>{problem}</p>}
+            {waterOverlapArea > 0 && <p><strong>Mapped water overlap.</strong> BMA water covers {format.format(waterOverlapArea)} m² of this plot. Verify the water boundary and legal status.</p>}
+            {mapCoverage === 'outside' && <p><strong>Outside loaded BMA map coverage.</strong> This plot is beyond the extract used for site checks. Verify local conditions separately.</p>}
+            {mapCoverage === 'partial' && <p><strong>Partial BMA map coverage.</strong> Part of the plot extends beyond the extract used for site checks.</p>}
+            {draft && !problem && <p>Tap the map to add corners. The first straight side sets the frontage.</p>}
+          </div>
+          {draft && <div className="draw-actions">
+            <button type="button" className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
+            <button type="button" className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
+            <button type="button" className="button" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
+          </div>}
+        </div>}
+      </div>
+
+      <div className="map-bottom">
+        {!exploring && <div className={`scene-label map-glass ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : 'Plot boundary')}</div>}
+        {view === '3d' ? <p className="scene-guide" id="orbit-instructions">{exploring ? 'Drag to pan · Scroll or pinch to zoom' : <>
+          <span className="mouse-guide">Drag to orbit · Right-drag to pan · Scroll to zoom</span>
+          <span className="touch-guide">Drag to orbit · Pinch to zoom</span>
+        </>}</p> :
+          <p className="scene-guide" id="plan-instructions">{draft ? 'Drag to pan · Enter adds at crosshair' : 'Drag a corner to edit · Drag the map to pan'}</p>}
+        {!exploring && <footer className="viewer-footer map-glass">
+          <div className="legend">
+            {concept && <span><i className={`key ${needsSiteReview ? 'key-review' : 'key-mass'}`} /> Concept</span>}
+            <label><input type="checkbox" checked={showEnvelope} onChange={(event) => {
+              setShowEnvelope(event.target.checked);
+              if (!event.target.checked) setSelectedRule(null);
+            }} /><i className="key key-envelope" /> {allowance ? (needsSiteReview ? 'Study volume' : 'Allowed volume') : 'Setback and height limits'}</label>
+            {allowance && showEnvelope && <span><i className="key key-outline" /> Setback + height outline</span>}
+            <label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label>
+            {waterOverlapArea > 0 && <span><i className="key key-water" /> Water overlap</span>}
+            {overlay && <span className="legend-focus"><i className="key" style={{ backgroundColor: overlay.color }} /> {overlay.label}</span>}
+          </div>
+          <div className="viewer-provenance"><span>{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span><span>BMA 2025</span></div>
+        </footer>}
+      </div>
+
+      <div className="view-actions map-glass" role="group" aria-label="Viewer zoom controls">
+        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
+        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => changeZoom(1 / 1.18)}><Minus /></button>
+        <button type="button" aria-label="Reset view" title="Reset view" onClick={resetView}><Crosshair /></button>
+      </div>
+    </section>
+
+    {!panelOpen && !exploring && <button type="button" className="reopen-panel map-glass" onClick={() => setPanelHidden(false)}><PanelRightOpen /> Site details</button>}
+    <aside className={`project-panel ${sheetExpanded ? 'sheet-expanded' : ''}`} ref={panel} hidden={!panelOpen} aria-labelledby="project-name">
+      <header className="project-heading">
+        <button type="button" className="sheet-handle" aria-label={sheetExpanded ? 'Collapse project details' : 'Expand project details'}
+          aria-controls="panel-content" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(!sheetExpanded)}>
+          <span aria-hidden="true" />
+        </button>
+        <div className="project-title-row">
+          <div>
+            <div className="location"><MapPin /> Wang Thonglang, Bangkok</div>
+            <h1 id="project-name">Soi Lat Phrao 62</h1>
+          </div>
+          <button type="button" className="icon-button panel-hide" aria-label="Hide project panel" title="Hide project panel" onClick={() => setPanelHidden(true)}><PanelRightClose /></button>
+          <button type="button" className="icon-button sheet-toggle" aria-label={sheetExpanded ? 'Collapse details' : 'Expand details'}
+            aria-controls="panel-content" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(!sheetExpanded)}>{sheetExpanded ? <ChevronDown /> : <ChevronUp />}</button>
+        </div>
+        <div className="project-tags">
+          <span className={`pill ${evaluation?.status === 'outside-zone' ? 'pill-fail' : 'zone-pill'}`}>{evaluation?.status === 'outside-zone' ? 'Outside Yo.7-10' : 'Yo.7-10'}</span>
+          <span className="parcel-id">{filedOutline ? 'Deed 3128' : 'Reference deed 3128'}</span>
+          {!sheetExpanded && allowance && <span className="sheet-summary">Example · {fixed.format(allowance.floorArea)} m² GFA</span>}
+        </div>
+      </header>
+      <nav className="panel-nav" aria-label="Project sections">
+        {panelSections.map(([id, name]) => <a key={id} href={`#${id}`} onClick={(event) => jumpToSection(event, id)}>{name}</a>)}
+      </nav>
+
+      <div className="panel-scroll" id="panel-content" tabIndex={0} aria-label="Project details">
         <dl className="site-metrics">
           <div><dt>Plot area</dt><dd>{evaluation ? format.format(evaluation.area) : '—'} <span>m²</span></dd></div>
           <div><dt>Confirmed public ROW</dt><dd>{fixed.format(site.frontageWidth)} <span>m</span></dd></div>
           <div><dt>Base FAR</dt><dd>{zoneApplies ? <>5 <span>: 1</span></> : '—'}</dd></div>
           <div><dt>Minimum open ground</dt><dd>{minimumOpen != null ? <>{format.format(minimumOpen)} <span>m²</span></> : '—'}</dd></div>
         </dl>
-      </section>
-
-      <div className="workspace">
-        <section className="card viewer" aria-labelledby="viewer-title" tabIndex={-1} ref={viewer}>
-          <header className="panel-heading viewer-heading">
-            <div className="panel-title"><Box /><h2 id="viewer-title">Site model</h2></div>
-            <div className="segmented" role="group" aria-label="Site view">
-              <button disabled={webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'}><Box /> 3D view</button>
-              <button onClick={() => setView('plan')} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
-            </div>
-          </header>
-
-          <div className={`viewer-status ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
-            <div className="viewer-status-copy" role={(!draft && current?.error) || draftError ? 'alert' : 'status'}>
-              <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : current?.error ? 'Outline needs attention'
-                : evaluation?.status === 'outside-zone' ? 'Outside the supported zone' : noFit ? 'No fitting model'
-                : needsSiteReview ? 'Site review required' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
-              {problem && <p>{problem}</p>}
-              {waterOverlapArea > 0 && <p><strong>Mapped water overlap.</strong> BMA water covers {format.format(waterOverlapArea)} m² of this plot. Verify the water boundary and legal status.</p>}
-              {mapCoverage === 'outside' && <p><strong>Outside loaded BMA map coverage.</strong> Nearby buildings, roads and water require separate verification.</p>}
-              {mapCoverage === 'partial' && <p><strong>Partial BMA map coverage.</strong> Part of the plot extends beyond the loaded buildings, roads and water extract.</p>}
-              {draft && !problem && <p>Tap the map to add corners. The first straight side sets the frontage.</p>}
-            </div>
-            {draft ? <div className="draw-actions">
-              <button className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
-              <button className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
-              <button className="button" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
-            </div> : <button className="button draw-plot" onClick={() => { setView('plan'); setDraft([]); setDraftError(''); }}><PencilLine /> Draw plot</button>}
-          </div>
-
-          <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
-            {view === '3d' ? <Scene3D context={context} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
-              showEnvelope={showEnvelope} showContext={showContext} needsSiteReview={needsSiteReview} center={cameraCenter} frame={frame} cameraReset={cameraReset} zoom={cameraZoom} onUnavailable={unavailable} /> :
-              <PlanView context={context} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay} showEnvelope={showEnvelope} showContext={showContext}
-                needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={frame} draft={draft} onPan={pan}
-                onSelectVertex={setVertex} onMoveVertex={moveVertex} onDrawPoint={drawPoint} />}
-            <div className={`scene-label ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : 'Plot boundary')}</div>
-            {view === 'plan' && <div className="north-mark" aria-label="North up"><span>N</span><ArrowUp /></div>}
-            <div className="view-actions" role="group" aria-label="Viewer zoom controls">
-              <button aria-label="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
-              <button aria-label="Zoom out" onClick={() => changeZoom(1 / 1.18)}><Minus /></button>
-              <button aria-label="Reset view" onClick={() => fit(draft && draft.length ? draft : scenario.parcel)}><Maximize /></button>
-            </div>
-            {view === '3d' ? <p className="scene-guide" id="orbit-instructions">Drag or use arrow keys to orbit</p> :
-              <p className="scene-guide" id="plan-instructions">{draft ? 'Drag to pan · Enter adds at crosshair' : 'Drag a corner to edit · Drag the map to pan'}</p>}
-          </div>
-
-          <footer className="viewer-footer">
-            <div className="legend">
-              {concept && <span><i className={`key ${needsSiteReview ? 'key-review' : 'key-mass'}`} /> Concept</span>}
-              <label><input type="checkbox" checked={showEnvelope} onChange={(event) => {
-                setShowEnvelope(event.target.checked);
-                if (!event.target.checked) setSelectedRule(null);
-              }} /><i className="key key-envelope" /> {allowance ? (needsSiteReview ? 'Study volume' : 'Allowed volume') : 'Setback and height limits'}</label>
-              {allowance && showEnvelope && <span><i className="key key-outline" /> Setback + height outline</span>}
-              <label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label>
-              {waterOverlapArea > 0 && <span><i className="key key-water" /> Water overlap</span>}
-              {overlay && <span className="legend-focus"><i className="key" style={{ backgroundColor: overlay.color }} /> {overlay.label}</span>}
-            </div>
-            <span className="viewer-provenance">{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span>
-          </footer>
+        <div id="envelope" className="panel-section">
+          <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
+            onSelect={selectRule} onBasis={setRuleBasis} />
           {allowance && evaluation?.explanation && evaluation.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label={needsSiteReview ? 'Study volume for site review' : 'Allowed volume at the selected height'}>
             <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example allowed volume'}</h3><p>{format.format(allowance.height)} m high · {allowance.limitingRule} governs footprint</p></div>
             <dl>
@@ -375,12 +490,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
               </dl>
               <p className="allowance-note">These limits show the setback and street-height checks. A fitting concept also needs to pass the area and access checks.</p>
             </section>}
-        </section>
+        </div>
 
-        <div className="workspace-sidebar">
-          <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
-            onSelect={selectRule} onBasis={setRuleBasis} />
-          <aside className="card settings" aria-labelledby="settings-title">
+          <section id="design-inputs" className="card settings panel-section" aria-labelledby="settings-title">
             <header className="panel-heading"><div className="panel-title"><SlidersHorizontal /><h2 id="settings-title">Design inputs</h2></div><button className="icon-button" onClick={reset} aria-label="Reset all design inputs" title="Reset inputs"><RotateCcw /></button></header>
 
             <div className="settings-body">
@@ -414,21 +526,18 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             </div>
 
             <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed frontage. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
-          </aside>
-        </div>
-      </div>
-
-      <section className="concept-section" aria-labelledby="concepts-title" aria-busy={pending}>
+          </section>
+      <section id="concepts" className="concept-section panel-section" aria-labelledby="concepts-title" aria-busy={pending}>
         <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
         {evaluation?.concepts.length ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={concept?.id === item.id} needsSiteReview={needsSiteReview} onSelect={() => {
           setActive(item.id);
           viewer.current?.focus({ preventScroll: true });
-          viewer.current?.scrollIntoView({ block: 'start' });
+          setSheetExpanded(false);
         }} />)}</div>
           : <div className="card concept-placeholder">{draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating both concepts…' : 'No fitting concepts to show.'}</div>}
       </section>
 
-      <section id="sources" className="sources-section" aria-labelledby="sources-title">
+      <section id="sources" className="sources-section panel-section" aria-labelledby="sources-title">
         <div className="section-heading"><div><h2 id="sources-title">Sources and survey status</h2><p>Parcel-specific documents take precedence over general road inventory values.</p></div></div>
         <div className="source-grid">{sourceCards.map((source) => <div className="card source-card" key={source.name}>
           <a href={source.url} target="_blank" rel="noreferrer">{source.name}<ArrowUpRight /></a><p>{source.description}</p>
@@ -444,6 +553,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <p>The app studies low-rise apartments below 23 m and 2,000 m² gross floor area, with a 1,000 m² cap at 15 m and higher. It models detached houses up to two storeys, 8 m and 300 m². Each example also needs connected ground within the setback and height outline after allowing for paving.</p>
         </div>
       </section>
-    </main>
-  </>;
+      </div>
+    </aside>
+  </main>;
 }

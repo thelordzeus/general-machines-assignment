@@ -7,12 +7,14 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000`. Select **Draw plot** to start a new outline or **Edit plot** to move corners on the map. In **3D view**, drag or focus the canvas and use the arrow keys to orbit. The **Design inputs** panel changes the residential use, height, footprint scale and frontage. The viewer shows fitting concepts and explains when the modeled inputs give no result.
+Open `http://localhost:3000` to see the full-screen 3D map. Select **Draw plot** to start an outline or **Edit plot** to move corners. In 3D, drag or use the arrow keys to orbit. Scroll or pinch to zoom. **Explore** opens the wider read-only neighborhood, and **Back to site** returns to the current study. Use **Inputs** in the floating project panel to change the use, height, scale or frontage. On a phone, the project panel expands from the bottom of the screen.
 
 ## Build and host
 
 Use Node.js 22 or later within the range in `package.json`. Run `npm run typecheck`, `npm run build` and `npm start` to verify the production app. The frontend and `POST /api/evaluate` run in the same HTTP service. On Railway, use `npm run build` and `npm start`, and optionally set `/api/health` as the health-check path. The app uses the platform port without a database or runtime GIS credentials.
 
 With the server running, `npm run test:scenarios` checks the geometry and zoning regressions. Pass a deployment URL after `--` to run the same checks against that deployment.
+
+Run `npm run data:refresh -- --neighborhood` to refresh the display-only BMA neighborhood asset. The evaluation API uses the separately stored site evidence extract.
 
 [HANDOFF.md](HANDOFF.md) contains the paste-ready brief, official source links, rule scope and open survey items.

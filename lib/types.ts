@@ -142,15 +142,19 @@ export interface ContextBuilding {
   id: number;
   shape: Region;
   height: number | null;
+  storeys?: number;
   subject?: boolean;
 }
 
-export interface SiteContext {
+export interface MapContext {
   buildings: ContextBuilding[];
   roadAreas: Region;
   roadLines: Ring[];
   roadEdges: Ring[];
   water: Region;
-  zone: Region;
   coverage: Ring;
+}
+
+export interface SiteContext extends MapContext {
+  zone: Region;
 }

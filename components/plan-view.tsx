@@ -29,11 +29,11 @@ function RuleHighlight({ overlay }: { overlay: RuleOverlay }) {
 
 const MapContext = memo(function MapContext({ context }: { context: SiteContext }) {
   return <g fillRule="evenodd" aria-hidden="true">
-    <path d={regionPath(context.water)} fill="#2b5054" />
-    <path d={regionPath(context.roadAreas)} fill="#354543" stroke="#54605b" strokeWidth=".15" />
-    {context.roadLines.map((line, i) => <polyline key={i} points={line.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#79847c" opacity=".5" strokeWidth=".25" strokeDasharray="1.8 1.5" />)}
+    <path d={regionPath(context.water)} fill="#215768" />
+    <path d={regionPath(context.roadAreas)} fill="#455766" stroke="#647b87" strokeWidth=".15" />
+    {context.roadLines.map((line, i) => <polyline key={i} points={line.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#a1afb5" opacity=".5" strokeWidth=".25" strokeDasharray="1.8 1.5" />)}
     {context.buildings.filter((building) => !building.subject).map((building) => (
-      <path key={building.id} d={regionPath(building.shape)} fill={building.height === null ? 'none' : '#4a5b55'} stroke="#77837b" strokeWidth=".18" />
+      <path key={building.id} d={regionPath(building.shape)} fill={building.height === null ? 'none' : '#566773'} stroke="#7a8e98" strokeWidth=".18" />
     ))}
     <path d={regionPath(context.zone)} fill="none" stroke="#78b9af" strokeWidth=".3" strokeDasharray="2 2" />
   </g>;
@@ -180,7 +180,7 @@ export function PlanView({
     onPointerCancel={() => { gesture.current = null; }} onLostPointerCapture={() => { gesture.current = null; }}>
     <defs>
       <pattern id="metre-grid" patternUnits="userSpaceOnUse" width="10" height="10">
-        <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#344742" strokeWidth=".22" />
+        <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#3d5360" strokeWidth=".22" />
       </pattern>
       <pattern id="landscape-grid" patternUnits="userSpaceOnUse" width="2.5" height="2.5">
         <circle cx="1.25" cy="1.25" r=".18" fill="#91d6a1" opacity=".76" />

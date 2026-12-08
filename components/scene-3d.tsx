@@ -5,25 +5,29 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { frontageRun } from '@/lib/geometry';
-import type { Concept, ElevatedPoint, Evaluation, Point, Polygon, Region, Ring, Scenario, SiteContext } from '@/lib/types';
+import type { Concept, ElevatedPoint, Evaluation, MapContext, Point, Polygon, Region, Ring, Scenario } from '@/lib/types';
+import { cityBuildings, mapEdges } from './context-3d';
 
 interface Props {
-  context: SiteContext;
+  context: MapContext;
   scenario: Scenario;
   evaluation: Evaluation | null;
   concept: Concept | null;
   overlay: RuleOverlay | null;
   showEnvelope: boolean;
   showContext: boolean;
+  exploring: boolean;
   needsSiteReview: boolean;
   center: Point;
   frame: Point;
+  inset: Point;
   cameraReset: number;
   zoom: number;
+  onZoom: (zoom: number) => void;
   onUnavailable: () => void;
 }
 
-const cameraOffset = new THREE.Vector3(120, 116, 127);
+const cameraOffset = new THREE.Vector3(140, 182, 171).setLength(920);
 
 function cleanRing(ring: Ring) {
   const first = ring[0];
@@ -45,7 +49,7 @@ function surface(group: THREE.Group, region: Region, color: string, height = 0, 
   if (!region.length) return;
   const geometry = new THREE.ShapeGeometry(region.map(shape));
   geometry.rotateX(-Math.PI / 2);
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, opacity, transparent: opacity < 1 }));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, opacity, transparent: opacity < 1, toneMapped: false }));
   mesh.position.y = height;
   group.add(mesh);
 }
@@ -146,17 +150,21 @@ function free(group: THREE.Group) {
   group.clear();
 }
 
-export function Scene3D({ context, scenario, evaluation, concept, overlay, showEnvelope, showContext, needsSiteReview, center, frame, cameraReset, zoom, onUnavailable }: Props) {
+export function Scene3D({ context, scenario, evaluation, concept, overlay, showEnvelope, showContext, exploring, needsSiteReview, center, frame, inset, cameraReset, zoom, onZoom, onUnavailable }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const built = useRef<{
     environment: THREE.Group;
+    existingSite: THREE.Group;
     study: THREE.Group;
+    grid: THREE.GridHelper;
     controls: OrbitControls;
     camera: THREE.OrthographicCamera;
     resize: () => void;
     repaint: () => void;
   }>(null);
   const viewport = useRef(frame);
+  const padding = useRef(inset);
+  const reportedZoom = useRef(zoom);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
@@ -173,23 +181,27 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
     }
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#1a2926');
-    scene.fog = new THREE.Fog('#1a2926', 200, 370);
-    const hemisphere = new THREE.HemisphereLight('#ecf5e4', '#628163', 2.15);
-    const sun = new THREE.DirectionalLight('#fff3d4', 2.3);
+    scene.background = new THREE.Color('#25343f');
+    scene.fog = new THREE.Fog('#283744', 1010, 1500);
+    const hemisphere = new THREE.HemisphereLight('#e7f4ff', '#647984', 2);
+    const sun = new THREE.DirectionalLight('#fff1df', 2.35);
     sun.position.set(-140, 160, -100);
     scene.add(hemisphere, sun);
 
-    const grid = new THREE.GridHelper(600, 60, '#3d5147', '#344940');
-    grid.position.y = -0.04;
-    scene.add(grid);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(6400, 6400), new THREE.MeshBasicMaterial({ color: '#283744', toneMapped: false }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.03;
+    const grid = new THREE.GridHelper(2500, 250, '#405a64', '#344955');
+    grid.position.y = -.02;
+    scene.add(ground, grid);
     const environment = new THREE.Group();
+    const existingSite = new THREE.Group();
     const study = new THREE.Group();
-    scene.add(environment, study);
+    scene.add(environment, existingSite, study);
 
-    const camera = new THREE.OrthographicCamera(-100, 100, 65, -65, 0.1, 700);
+    const camera = new THREE.OrthographicCamera(-100, 100, 65, -65, 0.1, 3500);
     camera.position.copy(cameraOffset);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NeutralToneMapping;
     renderer.domElement.setAttribute('aria-label', 'Interactive 3D view of the plot, envelope and surrounding buildings');
@@ -200,12 +212,11 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.enableZoom = false;
+    controls.enableZoom = true;
     controls.dampingFactor = 0.12;
     controls.maxPolarAngle = Math.PI / 2.15;
-    controls.minZoom = 0.42;
+    controls.minZoom = 0.5;
     controls.maxZoom = 4;
-    renderer.domElement.style.touchAction = 'pan-y pinch-zoom';
     controls.update();
 
     let dirty = true;
@@ -214,22 +225,28 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
       const width = Math.max(1, element.clientWidth);
       const height = Math.max(1, element.clientHeight);
       const [span, depth] = viewport.current;
-      const scale = Math.max(65, depth / 2, Math.max(81, span / 2 - 20) / (width / height));
+      const [right, bottom] = padding.current;
+      const worldPerPixel = Math.max(span / Math.max(120, width - right), depth / Math.max(160, height - bottom));
+      const scale = height * worldPerPixel / 2;
       camera.left = -scale * (width / height);
       camera.right = -camera.left;
       camera.top = scale;
       camera.bottom = -scale;
-      camera.updateProjectionMatrix();
+      camera.setViewOffset(width, height, right / 2, bottom / 2, width, height);
       renderer.setSize(width, height, false);
       repaint();
     };
-    built.current = { environment, study, controls, camera, resize, repaint };
+    built.current = { environment, existingSite, study, grid, controls, camera, resize, repaint };
     const resizer = new ResizeObserver(resize);
     resizer.observe(element);
 
     function orbit(event: KeyboardEvent) {
       const step = Math.PI / 15;
-      if (event.key === 'ArrowLeft') controls.rotateLeft(step);
+      if (event.shiftKey && event.key === 'ArrowLeft') controls.pan(32, 0);
+      else if (event.shiftKey && event.key === 'ArrowRight') controls.pan(-32, 0);
+      else if (event.shiftKey && event.key === 'ArrowUp') controls.pan(0, 32);
+      else if (event.shiftKey && event.key === 'ArrowDown') controls.pan(0, -32);
+      else if (event.key === 'ArrowLeft') controls.rotateLeft(step);
       else if (event.key === 'ArrowRight') controls.rotateLeft(-step);
       else if (event.key === 'ArrowUp') controls.rotateUp(step);
       else if (event.key === 'ArrowDown') controls.rotateUp(-step);
@@ -239,9 +256,16 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
     }
 
     const lost = (event: Event) => { event.preventDefault(); onUnavailable(); };
+    const changed = () => {
+      if (camera.zoom !== reportedZoom.current) {
+        reportedZoom.current = camera.zoom;
+        onZoom(camera.zoom);
+      }
+      repaint();
+    };
     renderer.domElement.addEventListener('webglcontextlost', lost);
     renderer.domElement.addEventListener('keydown', orbit);
-    controls.addEventListener('change', repaint);
+    controls.addEventListener('change', changed);
     renderer.setAnimationLoop(() => {
       controls.update();
       if (dirty) {
@@ -255,52 +279,61 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
       resizer.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', lost);
       renderer.domElement.removeEventListener('keydown', orbit);
-      controls.removeEventListener('change', repaint);
+      controls.removeEventListener('change', changed);
       renderer.setAnimationLoop(null);
       controls.dispose();
       free(environment);
+      free(existingSite);
       free(study);
+      ground.geometry.dispose();
+      ground.material.dispose();
       grid.geometry.dispose();
       const material = grid.material;
       for (const entry of Array.isArray(material) ? material : [material]) entry.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [onUnavailable]);
+  }, [onUnavailable, onZoom]);
 
   useEffect(() => {
-    const group = built.current?.environment;
-    if (!group) return;
-    surface(group, context.water, '#345d60', 0.015);
-    surface(group, context.roadAreas, '#43554e', 0.02);
-    for (const edge of context.roadEdges) trace(group, edge, '#74837a', 0.035, false, 0.65);
-    for (const building of context.buildings) {
-      if (building.subject) continue;
-      for (const polygon of building.shape) {
-        if (building.height === null) {
-          trace(group, polygon[0], '#52655d', 0.07);
-        } else {
-          extrude(group, polygon, building.height, '#6b7b70', '#485f54');
-        }
-      }
-    }
-    return () => free(group);
+    if (!built.current) return;
+    const { environment: group, existingSite, repaint } = built.current;
+    surface(group, context.water, '#225769', 0.014);
+    surface(group, context.roadAreas, '#435969', 0.02);
+    group.add(
+      mapEdges(context.water.flat(), '#619198', 0.028, 0.48),
+      mapEdges(context.roadEdges, '#8899a6', 0.035, 0.52),
+      mapEdges(context.roadLines, '#bba88d', 0.036, 0.27, true),
+      cityBuildings(context.buildings.filter(({ subject }) => !subject)),
+    );
+    existingSite.add(cityBuildings(context.buildings.filter(({ subject }) => subject)));
+    repaint();
+    return () => { free(group); free(existingSite); };
   }, [context]);
 
   useEffect(() => {
-    if (built.current) built.current.environment.visible = showContext;
-    built.current?.repaint();
-  }, [showContext]);
+    if (!built.current) return;
+    const { environment, existingSite, study, controls, grid, repaint } = built.current;
+    environment.visible = showContext || exploring;
+    existingSite.visible = exploring;
+    study.visible = !exploring;
+    grid.visible = !environment.visible;
+    controls.mouseButtons.LEFT = exploring ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+    controls.mouseButtons.RIGHT = exploring ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+    controls.touches.ONE = exploring ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+    controls.touches.TWO = exploring ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN;
+    repaint();
+  }, [showContext, exploring]);
 
   useEffect(() => {
     if (!built.current) return;
     const { study: group, repaint } = built.current;
-    surface(group, [[scenario.parcel]], '#334f3c', 0.06);
+    surface(group, [[scenario.parcel]], '#2a524b', 0.06);
     trace(group, scenario.parcel, '#dff1ce', 0.13);
     trace(group, frontageRun(scenario.parcel, scenario.frontage).line, '#ffcd88', 0.18, false);
 
     if (concept) {
-      surface(group, showEnvelope ? concept.allowance.planting : concept.planting, '#477e50', 0.075);
+      surface(group, showEnvelope ? concept.allowance.planting : concept.planting, '#477967', 0.075);
       surface(group, concept.paving, '#68776c', 0.08);
       for (const bay of concept.parking) trace(group, bay, '#baccc0', 0.1);
       extrude(group, [concept.footprint], concept.height, needsSiteReview ? '#e4c080' : '#aee0b4', needsSiteReview ? '#aa8559' : '#76ba9b');
@@ -340,15 +373,27 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
     if (!built.current) return;
     const { camera, controls, resize } = built.current;
     viewport.current = frame;
+    const damping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    controls.cursor.set(center[0], 1, -center[1]);
+    controls.maxTargetRadius = Math.max(520, frame[0], frame[1]);
     controls.target.set(center[0], 1, -center[1]);
     camera.position.copy(controls.target).add(cameraOffset);
     controls.update();
+    controls.enableDamping = damping;
     resize();
   }, [cameraReset, center, frame]);
 
   useEffect(() => {
+    padding.current = inset;
+    built.current?.resize();
+  }, [inset]);
+
+  useEffect(() => {
     if (!built.current) return;
     const { camera } = built.current;
+    reportedZoom.current = zoom;
     camera.zoom = zoom;
     camera.updateProjectionMatrix();
     built.current.repaint();

@@ -1,4 +1,5 @@
 import { writeFile, mkdir } from 'node:fs/promises';
+import clipping from 'clipper-lib';
 import proj4 from 'proj4';
 
 const root = 'https://cpudgiapp.bangkok.go.th/arcgis/rest/services';
@@ -31,8 +32,12 @@ function lines(geometry) {
   return [];
 }
 
-const extent = [100.59085, 13.79002, 100.59375, 13.79294];
+const neighborhood = process.argv.includes('--neighborhood');
+const extent = neighborhood
+  ? [100.58820, 13.78810, 100.59645, 13.79518]
+  : [100.59085, 13.79002, 100.59375, 13.79294];
 const [west, south, east, north] = extent;
+const coverage = [[west, south], [east, south], [east, north], [west, north]].map(local);
 const area = {
   where: '1=1',
   geometry: extent.join(','),
@@ -41,24 +46,67 @@ const area = {
   spatialRel: 'esriSpatialRelIntersects',
 };
 
+// Some intersecting ArcGIS features span the city. Trim their display geometry to this window.
+const grid = 1000;
+const intPath = (ring) => ring.map(([X, Y]) => ({ X: Math.round(X * grid), Y: Math.round(Y * grid) }));
+const metrePath = (path) => path.map(({ X, Y }) => [X / grid, Y / grid]);
+
+function clipToCoverage(paths, closed) {
+  const engine = new clipping.Clipper();
+  if (!engine.AddPaths(paths, clipping.PolyType.ptSubject, closed)) return [];
+  engine.AddPath(intPath(coverage), clipping.PolyType.ptClip, true);
+  const solution = new clipping.PolyTree();
+  if (!engine.Execute(clipping.ClipType.ctIntersection, solution, clipping.PolyFillType.pftNonZero, clipping.PolyFillType.pftNonZero)) {
+    throw new Error('Could not clip the neighborhood display layer');
+  }
+  return closed ? clipping.JS.PolyTreeToExPolygons(solution).map(({ outer, holes }) => [outer, ...holes].map(metrePath))
+    : clipping.Clipper.OpenPathsFromPolyTree(solution).map(metrePath);
+}
+
+function displayPolygons(features) {
+  const region = features.flatMap((feature) => polygons(feature.geometry));
+  if (!neighborhood) return region;
+  return clipToCoverage(region.flatMap((polygon) => polygon.map((ring, i) => {
+    const path = intPath(ring);
+    return clipping.Clipper.Orientation(path) === (i === 0) ? path : path.reverse();
+  })), true);
+}
+
+function displayLines(features) {
+  const paths = features.flatMap((feature) => lines(feature.geometry));
+  return neighborhood ? clipToCoverage(paths.map(intPath), false) : paths;
+}
+
 async function readLayer(name, layer, query, outFields = 'OBJECTID') {
   const parameters = new URLSearchParams({ ...query, outFields, outSR: 4326, f: 'geojson' });
-  const response = await fetch(`${layer}/query?${parameters}`, { signal: AbortSignal.timeout(30_000) });
-  if (!response.ok) throw new Error(`BMA ${name} request returned HTTP ${response.status}`);
-  const data = await response.json();
-  if (!Array.isArray(data.features) || data.exceededTransferLimit || data.properties?.exceededTransferLimit) {
-    throw new Error(`Incomplete BMA ${name} extract`);
+  const features = [];
+  if (neighborhood) {
+    parameters.set('orderByFields', 'OBJECTID');
+    parameters.set('resultRecordCount', '1000');
   }
-  return data.features;
+  for (;;) {
+    if (neighborhood) parameters.set('resultOffset', String(features.length));
+    const response = await fetch(`${layer}/query?${parameters}`, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`BMA ${name} request returned HTTP ${response.status}`);
+    const data = await response.json();
+    if (!Array.isArray(data.features)) throw new Error(`Could not read BMA ${name}: ${data.error?.message ?? 'missing features'}`);
+    features.push(...data.features);
+    if (!data.exceededTransferLimit && !data.properties?.exceededTransferLimit) break;
+    if (!neighborhood || !data.features.length) throw new Error(`Incomplete BMA ${name} extract`);
+  }
+  if (new Set(features.map(({ properties }) => properties.OBJECTID)).size !== features.length) {
+    throw new Error(`Duplicate BMA ${name} features`);
+  }
+  return features;
 }
 
 const [buildings, roadAreas, roadLines, roadEdges, water, zone] = await Promise.all([
-  readLayer('building', `${basemap}/5`, area, 'OBJECTID,BL_HEIGHT'),
+  readLayer('building', `${basemap}/5`, area, neighborhood ? 'OBJECTID,BL_HEIGHT,BL_NSTOREY' : 'OBJECTID,BL_HEIGHT'),
   readLayer('roadareas', `${basemap}/9`, area),
   readLayer('centerlines', `${basemap}/7`, area),
   readLayer('edges', `${basemap}/8`, area),
   readLayer('water', `${basemap}/11`, area),
-  readLayer('zoning', zones, { objectIds: 337 }, 'OBJECTID,LUP_SUBZON'),
+  neighborhood ? [] : readLayer('zoning', zones, { objectIds: 337 }, 'OBJECTID,LUP_SUBZON'),
 ]);
 
 const subjectIds = new Set([3564928, 3564929]);
@@ -67,20 +115,22 @@ const data = {
     const id = properties.OBJECTID;
     const recordedHeight = Number(properties.BL_HEIGHT);
     const height = recordedHeight > 0 ? recordedHeight : null;
+    const storeys = Number(properties.BL_NSTOREY);
     const subject = subjectIds.has(id);
-    return { id, shape: polygons(geometry), height, ...(subject ? { subject } : {}) };
+    return { id, shape: polygons(geometry), height, ...(storeys > 0 ? { storeys } : {}), ...(subject ? { subject } : {}) };
   }).filter((building) => building.shape.length > 0),
-  roadAreas: roadAreas.flatMap((feature) => polygons(feature.geometry)),
-  roadLines: roadLines.flatMap((feature) => lines(feature.geometry)),
-  roadEdges: roadEdges.flatMap((feature) => lines(feature.geometry)),
-  water: water.flatMap((feature) => polygons(feature.geometry)),
-  zone: zone.flatMap((feature) => polygons(feature.geometry)),
-  coverage: [[west, south], [east, south], [east, north], [west, north]].map(local),
+  roadAreas: displayPolygons(roadAreas),
+  roadLines: displayLines(roadLines),
+  roadEdges: displayLines(roadEdges),
+  water: displayPolygons(water),
+  ...(!neighborhood ? { zone: zone.flatMap((feature) => polygons(feature.geometry)) } : {}),
+  coverage,
 };
 
-if (!data.zone.length || !data.buildings.length || !data.roadAreas.length) {
-  throw new Error('The BMA extract is missing the zone, buildings, or roads');
+if ((!neighborhood && !data.zone.length) || !data.buildings.length || !data.roadAreas.length) {
+  throw new Error('The BMA extract is missing expected geometry');
 }
-await mkdir(new URL('../data/', import.meta.url), { recursive: true });
-await writeFile(new URL('../data/site-context.json', import.meta.url), `${JSON.stringify(data)}\n`);
+const directory = new URL(neighborhood ? '../public/maps/' : '../data/', import.meta.url);
+await mkdir(directory, { recursive: true });
+await writeFile(new URL(neighborhood ? 'soi-62-neighborhood.json' : 'site-context.json', directory), `${JSON.stringify(data)}\n`);
 console.log(`Saved ${data.buildings.length} footprints and ${data.roadAreas.length} road polygons.`);
