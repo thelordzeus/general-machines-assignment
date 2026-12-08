@@ -12,6 +12,7 @@ import type { Check, Concept, Evaluation, MassingAllowance, Point, Region, Ring,
 
 const context = contextJSON as SiteContext;
 const epsilon = 0.001;
+const minimumLotOpenRatio = 0.3;
 const dimensions = z.number().min(-maxCoordinate).max(maxCoordinate);
 
 export const scenarioSchema = z.object({
@@ -47,7 +48,11 @@ function requiredFrontageSetback(width: number, tallerBuilding: boolean) {
 }
 
 function minimumOpenArea(plot: number, plate: number, floors: number) {
-  return Math.max(plot * 0.3, plate * floors * 0.06, plate * 0.3);
+  return Math.max(plot * minimumLotOpenRatio, plate * floors * 0.06, plate * 0.3);
+}
+
+function openSpaceCoverage(plot: number, floors: number) {
+  return Math.min(plot * (1 - minimumLotOpenRatio), plot / (1 + 0.06 * floors), plot / 1.3);
 }
 
 // Move a cut across the plantable ground until it covers the required reserve.
@@ -101,7 +106,7 @@ function footprintCap(plot: number, available: number, pavement: number, floors:
   return [
     { area: available, rule: 'Setbacks and height' },
     { area: plot * 5 / floors, rule: 'Floor area ratio' },
-    { area: Math.min(plot * 0.7, plot / (1 + 0.06 * floors), plot / 1.3), rule: 'Open space' },
+    { area: openSpaceCoverage(plot, floors), rule: 'Open space' },
     { area: plot - 2 * pavement, rule: 'Permeable planting' },
     { area: profileGfa / floors, rule: 'Residential study limit' },
   ].reduce((smallest, candidate) => candidate.area < smallest.area ? candidate : smallest);
@@ -132,7 +137,7 @@ export function evaluate(input: Scenario): Evaluation {
     inward,
   };
   const base: Evaluation = {
-    status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null,
+    status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null, openSpaceCoverageLimit: null,
     frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [],
     mode: geometryFiled && roadWidth === site.frontageWidth ? 'filed' : 'scenario',
     envelope: [], concepts: [],
@@ -143,11 +148,12 @@ export function evaluate(input: Scenario): Evaluation {
   }
 
   const maxFloorArea = 5 * plotArea;
+  const openSpaceCoverageLimit = openSpaceCoverage(plotArea, storeys);
   const profileFloorArea = apartments ? buildingHeight >= 15 ? 1_000 : 1_999.99 : 300;
   const profileHeight = apartments ? 22.99 : 8;
   if (!below(buildingHeight, profileHeight) || (!apartments && storeys > 2)) {
     return {
-      ...base, status: 'outside-profile', maxFloorArea, profileFloorArea, heightLimit: profileHeight,
+      ...base, status: 'outside-profile', maxFloorArea, profileFloorArea, openSpaceCoverageLimit, heightLimit: profileHeight,
       message: 'This height or storey count is outside the supported residential profile.',
     };
   }
@@ -161,7 +167,7 @@ export function evaluate(input: Scenario): Evaluation {
   const setbackGround = intersect(inset, halfPlane(origin, inward, frontSetback));
   const heightLimit = Math.min(profileHeight, Math.max(0, ...setbackGround.flat(2).map((point) => 2 * (roadWidth + depthOf(point)))));
   const buildGround = intersect(setbackGround, halfPlane(origin, inward, Math.max(frontSetback, buildingHeight / 2 - roadWidth)));
-  const result: Evaluation = { ...base, maxFloorArea, profileFloorArea, frontSetback, privateSetback, heightLimit, setbackRegion: buildGround, buildableArea: 0 };
+  const result: Evaluation = { ...base, maxFloorArea, profileFloorArea, openSpaceCoverageLimit, frontSetback, privateSetback, heightLimit, setbackRegion: buildGround, buildableArea: 0 };
 
   if (areaOf(buildGround) < areaTolerance) {
     return { ...result, message: 'No building plate at this height fits inside the modeled setbacks.' };

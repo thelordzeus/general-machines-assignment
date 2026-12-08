@@ -7,7 +7,7 @@ import {
   FileText, Layers3, Map, MapPin, Maximize, Minus, PencilLine, Plus, RotateCcw,
   SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
-import { bounds, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
+import { areaOf, bounds, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { initialScenario, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, Evaluation, Point, Ring, Scenario, SiteContext } from '@/lib/types';
 import { PlanView } from './plan-view';
@@ -310,7 +310,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             <div className="legend">{concept && <span><i className="key key-mass" /> Concept</span>}<label><input type="checkbox" checked={showEnvelope} onChange={(event) => setShowEnvelope(event.target.checked)} /><i className="key key-envelope" /> Allowed volume</label><label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label></div>
             <span className="viewer-provenance">{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span>
           </footer>
-          {allowance && evaluation?.maxFloorArea != null && showEnvelope && <section className="allowance-summary" aria-label="Allowed volume at the selected height">
+          {allowance && evaluation?.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label="Allowed volume at the selected height">
             <div className="allowance-heading"><h3>Example allowed volume</h3><p>{format.format(allowance.height)} m high · {allowance.limitingRule} governs footprint</p></div>
             <dl>
               <div><dt>Floor plate</dt><dd>{fixed.format(allowance.footprintArea)} m²</dd></div>
@@ -318,7 +318,13 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
               <div><dt>Open ground</dt><dd>{format.format(allowance.openArea)} m²</dd></div>
               <div><dt>Planting reserve</dt><dd>{format.format(allowance.minimumPlantedArea)} m²</dd></div>
             </dl>
-            <p className="allowance-note">Open ground minimum {format.format(allowance.minimumOpenArea)} m². FAR cap {format.format(evaluation.maxFloorArea)} m². The thin outline shows the setback and height limits.</p>
+            <dl aria-label="Rule limits" className="allowance-limits">
+              <div><dt>Setback and height area</dt><dd>{format.format(areaOf(evaluation.setbackRegion))} m²</dd></div>
+              <div><dt>Open-space coverage cap</dt><dd>{format.format(evaluation.openSpaceCoverageLimit)} m²</dd></div>
+              <div><dt>Minimum open ground</dt><dd>{format.format(allowance.minimumOpenArea)} m²</dd></div>
+              <div><dt>FAR cap</dt><dd>{format.format(evaluation.maxFloorArea)} m²</dd></div>
+            </dl>
+            <p className="allowance-note">The thin outline marks the setback and height area.</p>
           </section>}
         </section>
 

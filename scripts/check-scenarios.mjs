@@ -6,6 +6,10 @@ const baseUrl = process.argv[2] ?? 'http://127.0.0.1:3000';
 const endpoint = new URL('/api/evaluate', baseUrl);
 const common = { frontage: 0, roadWidth: 6, use: 'apartments', storeys: 3, floorHeight: 3.6, scale: 1 };
 const rectangle = [[-42, 0], [42, 0], [42, -64], [-42, -64]];
+// Deed 3128 shifted 70 m east in the app's local grid.
+const shiftedDeed = [[28.065, 0], [111.935, 0], [109.95, -20.24616036], [108.96, -33.72666955],
+  [107.8, -48.06050411], [106.62, -63.99940306], [97.5, -64.58860391], [80.8, -65.37081884],
+  [64.1, -65.09653568], [59.6, -64.47685892], [24.1, -63.84702353]];
 const notch = [[-42, 6], [42, 6], [42, 1], [25, 1], [25, -1], [42, -1], [42, -64], [-42, -64]];
 const brokenDrive = [[-42, 0], [42, 0], [42, -2], [25, -2], [25, -4], [42, -4], [42, -64], [-42, -64]];
 const narrowNeck = [[-10, 0], [10, 0], [10, -2], [2, -2], [2, -8], [20, -8], [20, -45], [-20, -45], [-20, -8], [-2, -8], [-2, -2], [-10, -2]];
@@ -54,6 +58,7 @@ async function scenario(name, parcel, edits, assertResult, expectedHttp = 200) {
 function verifyFits(result, input) {
   assert.equal(result.status, 'ready');
   assert.deepEqual(result.concepts.map(({ id }) => id), ['courtyard', 'garden']);
+  assert.ok(Math.abs(result.openSpaceCoverageLimit - result.area * 0.7) < tolerance);
   const plot = [[input.parcel]];
   for (const concept of result.concepts) {
     const mass = concept.allowance;
@@ -67,6 +72,7 @@ function verifyFits(result, input) {
     assert.ok(Math.abs(mass.floorArea - mass.footprintArea * input.storeys) < tolerance);
     assert.ok(mass.floorArea <= result.maxFloorArea + tolerance);
     assert.ok(mass.floorArea <= result.profileFloorArea + tolerance);
+    assert.ok(mass.footprintArea <= result.openSpaceCoverageLimit + tolerance);
     assert.ok(mass.openArea >= Math.max(result.area * 0.3, mass.floorArea * 0.06, mass.footprintArea * 0.3) - tolerance);
     assert.ok(regionArea(mass.planting) >= mass.openArea * 0.5 - tolerance);
     assert.ok(overlap(mass.planting, [...mass.region, ...concept.paving]) < tolerance);
@@ -98,6 +104,12 @@ function verifyFits(result, input) {
 }
 
 const normal = await scenario('Rectangle control and all volume budgets', rectangle, {}, verifyFits);
+await scenario('Deed 3128 shifted 70 m east', shiftedDeed, {}, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.mode, 'scenario');
+  assert.ok(Math.abs(result.area - 5_364) < tolerance);
+  assert.ok(Math.abs(result.openSpaceCoverageLimit - 3_754.8) < tolerance);
+});
 await scenario('2,000 m² concave L', [[20, 0], [65, 0], [65, -55], [39, -55], [39, -30], [20, -30]], {}, verifyFits);
 await scenario('1,230 m² concave L', [[-23, 0], [23, 0], [23, -16], [3, -16], [3, -35], [-23, -35]], {}, verifyFits);
 await scenario('Original concave crash', notch, {}, verifyFits);
@@ -117,7 +129,7 @@ await scenario('Blocked access with no continuous 6 m route', narrowNeck, {}, (r
 
 function verifyOutside(result) {
   assert.equal(result.status, 'outside-zone');
-  for (const key of ['maxFloorArea', 'profileFloorArea', 'frontSetback', 'privateSetback', 'buildableArea', 'heightLimit']) {
+  for (const key of ['maxFloorArea', 'profileFloorArea', 'openSpaceCoverageLimit', 'frontSetback', 'privateSetback', 'buildableArea', 'heightLimit']) {
     assert.equal(result[key], null, key);
   }
   assert.deepEqual(result.concepts, []);

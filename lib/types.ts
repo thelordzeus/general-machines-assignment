@@ -66,6 +66,7 @@ export interface Evaluation {
   area: number;
   maxFloorArea: number | null;
   profileFloorArea: number | null;
+  openSpaceCoverageLimit: number | null;
   frontageLength: number;
   frontSetback: number | null;
   privateSetback: number | null;

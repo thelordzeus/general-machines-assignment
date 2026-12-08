@@ -112,6 +112,7 @@ svg { flex-shrink: 0; }
 .allowance-summary dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px 12px; margin-block: 7px 5px; }
 .allowance-summary dt { font-size: 11px; color: var(--muted); }
 .allowance-summary dd { font-weight: 630; font-variant-numeric: tabular-nums; font-size: 13px; }
+.allowance-summary .allowance-limits { border-top: 1px solid #dce7de; padding-top: 7px; }
 
 .settings { min-width: 0; }
 .settings-body { display: grid; gap: 13px; padding: 16px; }
