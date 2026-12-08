@@ -1,15 +1,23 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
-import { frontageRun } from '@/lib/geometry';
+import { bounds, frontageRun } from '@/lib/geometry';
 import type { Concept, ElevatedPoint, Evaluation, MapContext, Point, Polygon, Region, Ring, Scenario } from '@/lib/types';
 import { cityBuildings, mapEdges } from './context-3d';
 
+export interface CameraArrival {
+  pending: boolean;
+  finish?: () => void;
+}
+
 interface Props {
   context: MapContext;
+  neighborhoodReady: boolean;
+  arrival: RefObject<CameraArrival>;
   scenario: Scenario;
   evaluation: Evaluation | null;
   concept: Concept | null;
@@ -28,6 +36,19 @@ interface Props {
 }
 
 const cameraOffset = new THREE.Vector3(140, 182, 171).setLength(920);
+const defaultOrbit = new THREE.Spherical().setFromVector3(cameraOffset);
+const approachDuration = 2_900;
+const settleDuration = 800;
+const smoothStep = (progress: number) => progress * progress * (3 - 2 * progress);
+
+function arrivalFrame(coverage: Ring) {
+  const { left, right, bottom, top } = bounds(coverage);
+  const span = Math.hypot(right - left, top - bottom);
+  return {
+    target: new THREE.Vector3((left + right) / 2, 1, -(bottom + top) / 2),
+    frame: [span * 1.02, span * .84] as Point,
+  };
+}
 
 function cleanRing(ring: Ring) {
   const first = ring[0];
@@ -150,7 +171,7 @@ function free(group: THREE.Group) {
   group.clear();
 }
 
-export function Scene3D({ context, scenario, evaluation, concept, overlay, showEnvelope, showContext, exploring, needsSiteReview, center, frame, inset, cameraReset, zoom, onZoom, onUnavailable }: Props) {
+export function Scene3D({ context, neighborhoodReady, arrival, scenario, evaluation, concept, overlay, showEnvelope, showContext, exploring, needsSiteReview, center, frame, inset, cameraReset, zoom, onZoom, onUnavailable }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const built = useRef<{
     environment: THREE.Group;
@@ -165,7 +186,12 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
   const viewport = useRef(frame);
   const padding = useRef(inset);
   const reportedZoom = useRef(zoom);
+  const arrivalMap = useRef({ coverage: context.coverage, ready: neighborhoodReady });
   const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    arrivalMap.current = { coverage: context.coverage, ready: neighborhoodReady };
+  }, [context.coverage, neighborhoodReady]);
 
   useEffect(() => {
     const element = host.current;
@@ -221,10 +247,11 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
 
     let dirty = true;
     const repaint = () => { dirty = true; };
-    const resize = () => {
-      const width = Math.max(1, element.clientWidth);
-      const height = Math.max(1, element.clientHeight);
-      const [span, depth] = viewport.current;
+    let width = 1;
+    let height = 1;
+    let flightFrame: Point | null = null;
+    const project = () => {
+      const [span, depth] = flightFrame ?? viewport.current;
       const [right, bottom] = padding.current;
       const worldPerPixel = Math.max(span / Math.max(120, width - right), depth / Math.max(160, height - bottom));
       const scale = height * worldPerPixel / 2;
@@ -233,8 +260,13 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
       camera.top = scale;
       camera.bottom = -scale;
       camera.setViewOffset(width, height, right / 2, bottom / 2, width, height);
-      renderer.setSize(width, height, false);
       repaint();
+    };
+    const resize = () => {
+      width = Math.max(1, element.clientWidth);
+      height = Math.max(1, element.clientHeight);
+      renderer.setSize(width, height, false);
+      project();
     };
     built.current = { environment, existingSite, study, grid, controls, camera, resize, repaint };
     const resizer = new ResizeObserver(resize);
@@ -266,8 +298,52 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
     renderer.domElement.addEventListener('webglcontextlost', lost);
     renderer.domElement.addEventListener('keydown', orbit);
     controls.addEventListener('change', changed);
-    renderer.setAnimationLoop(() => {
-      controls.update();
+
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const mapDeadline = performance.now() + 800;
+    let arrivalDecided = false;
+    let flight: (ReturnType<typeof arrivalFrame> & { started: number }) | null = null;
+    const orbitPose = defaultOrbit.clone();
+    const flightTarget = new THREE.Vector3();
+    const overshoot = THREE.MathUtils.degToRad(13);
+
+    function finishArrival() {
+      arrival.current.pending = false;
+      arrivalDecided = true;
+      if (!flight) return;
+      flight = null;
+      flightFrame = null;
+      camera.position.copy(controls.target).add(cameraOffset);
+      camera.lookAt(controls.target);
+      project();
+    }
+
+    arrival.current.finish = finishArrival;
+    renderer.setAnimationLoop((time) => {
+      if (!arrivalDecided) {
+        if (arrival.current.pending && !motion.matches) {
+          if (!arrivalMap.current.ready && time < mapDeadline) return;
+          flight = { ...arrivalFrame(arrivalMap.current.coverage), started: time };
+        }
+        arrival.current.pending = false;
+        arrivalDecided = true;
+      }
+
+      if (flight && (motion.matches || time - flight.started >= approachDuration + settleDuration)) finishArrival();
+      if (flight) {
+        const elapsed = time - flight.started;
+        const approach = smoothStep(Math.min(elapsed / approachDuration, 1));
+        const settle = smoothStep(Math.max((elapsed - approachDuration) / settleDuration, 0));
+        orbitPose.theta = defaultOrbit.theta + THREE.MathUtils.lerp(THREE.MathUtils.degToRad(-58), overshoot, approach) * (1 - settle);
+        orbitPose.phi = THREE.MathUtils.lerp(.69, defaultOrbit.phi, approach);
+        flightTarget.lerpVectors(flight.target, controls.target, approach);
+        camera.position.setFromSpherical(orbitPose).add(flightTarget);
+        camera.lookAt(flightTarget);
+        const [span, depth] = viewport.current;
+        flightFrame = [flight.frame[0] * (span / flight.frame[0]) ** approach, flight.frame[1] * (depth / flight.frame[1]) ** approach];
+        project();
+      } else controls.update();
+
       if (dirty) {
         renderer.render(scene, camera);
         dirty = false;
@@ -275,6 +351,7 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
     });
 
     return () => {
+      if (arrival.current.finish === finishArrival) delete arrival.current.finish;
       built.current = null;
       resizer.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', lost);
@@ -293,7 +370,7 @@ export function Scene3D({ context, scenario, evaluation, concept, overlay, showE
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [onUnavailable, onZoom]);
+  }, [arrival, onUnavailable, onZoom]);
 
   useEffect(() => {
     if (!built.current) return;

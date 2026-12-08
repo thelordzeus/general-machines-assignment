@@ -14,6 +14,7 @@ import { initialScenario, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
 import { EnvelopeRulesPanel } from './envelope-rules-panel';
 import { PlanView } from './plan-view';
+import type { CameraArrival } from './scene-3d';
 
 const Scene3D = dynamic(() => import('./scene-3d').then((module) => module.Scene3D), {
   ssr: false,
@@ -119,11 +120,12 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const viewer = useRef<HTMLElement>(null);
   const panel = useRef<HTMLElement>(null);
   const mapShell = useRef<HTMLElement>(null);
+  const arrival = useRef<CameraArrival>({ pending: true });
   const [scenario, setScenario] = useState<Scenario>(initialScenario);
   const [result, setResult] = useState<{ scenario: Scenario; data?: Evaluation; error?: string }>({ scenario: initialScenario, data: initialEvaluation });
   const [view, setView] = useState<'3d' | 'plan'>('3d');
   const [webglError, setWebglError] = useState(false);
-  const [neighborhood, setNeighborhood] = useState<MapContext | null>(null);
+  const [neighborhood, setNeighborhood] = useState<MapContext | null>();
   const [exploring, setExploring] = useState(false);
   const [panelHidden, setPanelHidden] = useState(false);
   const [sheetExpanded, setSheetExpanded] = useState(false);
@@ -145,6 +147,10 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [draftError, setDraftError] = useState('');
 
   const unavailable = useCallback(() => { setView('plan'); setWebglError(true); setExploring(false); }, []);
+  function stopArrival() {
+    arrival.current.pending = false;
+    arrival.current.finish?.();
+  }
   const panelOpen = !panelHidden && !exploring;
   const city = neighborhood ?? context;
   const neighborhoodView = useMemo(() => {
@@ -155,10 +161,11 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   useEffect(() => {
     const controller = new AbortController();
     fetch('/maps/soi-62-neighborhood.json', { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) return;
-      const map: MapContext = await response.json();
-      if (!controller.signal.aborted && map.buildings.length > 0 && map.coverage.length >= 4) setNeighborhood(map);
-    }).catch(() => { /* The local site extract remains available. */ });
+      const map: MapContext | null = response.ok ? await response.json() : null;
+      if (!controller.signal.aborted) setNeighborhood(map && map.buildings.length > 0 && map.coverage.length >= 4 ? map : null);
+    }).catch(() => {
+      if (!controller.signal.aborted) setNeighborhood(null);
+    });
     return () => controller.abort();
   }, []);
 
@@ -351,10 +358,12 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
   const layoutStyle = { '--map-right': `${mapInset[0]}px`, '--map-bottom': `${mapInset[1]}px` } as CSSProperties;
 
-  return <main className="map-workspace" ref={mapShell} style={layoutStyle}>
+  return <main className="map-workspace" ref={mapShell} style={layoutStyle}
+    onPointerDownCapture={stopArrival} onWheelCapture={stopArrival} onKeyDownCapture={stopArrival}>
     <section className="viewer" aria-label="Site model" tabIndex={-1} ref={viewer}>
       <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
-        {view === '3d' ? <Scene3D context={city} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
+        {view === '3d' ? <Scene3D context={city} neighborhoodReady={neighborhood !== undefined} arrival={arrival}
+          scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
           showEnvelope={showEnvelope} showContext={showContext} exploring={exploring} needsSiteReview={needsSiteReview}
           center={exploring ? neighborhoodView.center : cameraCenter} frame={exploring ? neighborhoodView.frame : frame} inset={mapInset}
           cameraReset={cameraReset} zoom={cameraZoom} onZoom={setCameraZoom} onUnavailable={unavailable} /> :
