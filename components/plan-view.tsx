@@ -2,6 +2,7 @@
 
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
+import { frontageRun } from '@/lib/geometry';
 import type { Concept, Evaluation, Point, Region, Ring, Scenario, SiteContext } from '@/lib/types';
 
 function path(ring: Ring) {
@@ -63,8 +64,7 @@ export function PlanView({
   const metresPerPixel = width / size[0];
   const hitRadius = 22 * metresPerPixel;
   const allowance = showEnvelope ? concept?.allowance : null;
-  const [ax, ay] = scenario.parcel[scenario.frontage];
-  const [bx, by] = scenario.parcel[(scenario.frontage + 1) % scenario.parcel.length];
+  const [[ax, ay], [bx, by]] = frontageRun(scenario.parcel, scenario.frontage).line;
 
   useLayoutEffect(() => {
     const node = svg.current;

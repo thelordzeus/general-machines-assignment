@@ -16,6 +16,40 @@ export function edges(ring: Ring): [Point, Point][] {
   return ring.map((point, i) => [point, ring[(i + 1) % ring.length]]);
 }
 
+export function frontageRun(parcel: Ring, selected: number) {
+  const count = parcel.length;
+  const next = (index: number) => (index + 1) % count;
+  const previous = (index: number) => (index + count - 1) % count;
+  const origin = parcel[selected];
+  const edge = minus(parcel[next(selected)], origin);
+  const size = length(edge);
+  const edgeIndices = new Set([selected]);
+  let first = selected;
+  let last = selected;
+
+  if (size > tolerance) {
+    const axis = multiply(edge, 1 / size);
+    const onLine = (point: Point) => Math.abs(cross(axis, minus(point, origin))) <= 0.0001;
+    function continues(index: number) {
+      const a = parcel[index];
+      const b = parcel[next(index)];
+      return !edgeIndices.has(index) && onLine(a) && onLine(b) && dot(minus(b, a), axis) > 0;
+    }
+
+    while (continues(previous(first))) {
+      first = previous(first);
+      edgeIndices.add(first);
+    }
+    while (continues(next(last))) {
+      last = next(last);
+      edgeIndices.add(last);
+    }
+  }
+
+  const line: [Point, Point] = [parcel[first], parcel[next(last)]];
+  return { line, edgeIndices };
+}
+
 export function signedArea(ring: Ring) {
   return edges(ring).reduce((sum, [a, b]) => sum + cross(a, b), 0) / 2;
 }

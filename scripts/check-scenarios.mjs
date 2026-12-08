@@ -6,6 +6,11 @@ const baseUrl = process.argv[2] ?? 'http://127.0.0.1:3000';
 const endpoint = new URL('/api/evaluate', baseUrl);
 const common = { frontage: 0, roadWidth: 6, use: 'apartments', storeys: 3, floorHeight: 3.6, scale: 1 };
 const rectangle = [[-42, 0], [42, 0], [42, -64], [-42, -64]];
+const splitFrontage = [...Array.from({ length: 22 }, (_, i) => [-42 + i * 4, 0]), [42, -64], [-42, -64]];
+const bentFrontage = [[-42, 0], [-38, 0], [-4, -8], [42, -8], [42, -64], [-42, -64]];
+const narrowEntrance = [[-4, 0], [4, 0], [4, -10], [42, -10], [42, -58], [-42, -58], [-42, -10], [-4, -10]];
+const offsetEntrance = [[-4, 0], [4, 0], [4, -3], [3.5, -3], [3.5, -11], [42, -11], [42, -60],
+  [-42, -60], [-42, -11], [-2.5, -11], [-2.5, -3], [-4, -3]];
 // Deed 3128 shifted 70 m east in the app's local grid.
 const shiftedDeed = [[28.065, 0], [111.935, 0], [109.95, -20.24616036], [108.96, -33.72666955],
   [107.8, -48.06050411], [106.62, -63.99940306], [97.5, -64.58860391], [80.8, -65.37081884],
@@ -104,6 +109,48 @@ function verifyFits(result, input) {
 }
 
 const normal = await scenario('Rectangle control and all volume budgets', rectangle, {}, verifyFits);
+await scenario('84 m frontage drawn as 4 m segments', splitFrontage, { frontage: 10 }, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.frontageLength, 84);
+  assert.deepEqual(result.road.near, [rectangle[0], rectangle[1]]);
+  assert.ok(Math.abs(result.buildableArea - normal.buildableArea) < tolerance);
+});
+const reversedFrontage = [...splitFrontage.slice(9), ...splitFrontage.slice(0, 9)].reverse();
+await scenario('Split frontage across the ring seam with reversed winding', reversedFrontage, { frontage: reversedFrontage.length - 1 }, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.frontageLength, 84);
+  assert.deepEqual(result.road.near, [rectangle[1], rectangle[0]]);
+  assert.ok(Math.abs(result.buildableArea - normal.buildableArea) < tolerance);
+});
+await scenario('A bend ends the selected frontage', bentFrontage, {}, (result) => {
+  assert.equal(result.frontageLength, 4);
+  assert.equal(result.status, 'no-fit');
+  assert.deepEqual(result.concepts, []);
+});
+
+function verifyDeepParking(result, input, shoulderDepth) {
+  verifyFits(result, input);
+  assert.equal(result.frontageLength, 8);
+  for (const { accessLane, parking } of result.concepts) {
+    assert.equal(parking.length, 12);
+    const xs = accessLane.map(([x]) => x);
+    const ys = accessLane.map(([, y]) => y);
+    assert.ok(Math.abs(Math.max(...ys)) < tolerance, 'The aisle begins at the street');
+    assert.ok(Math.min(...xs) >= -4 - tolerance && Math.max(...xs) <= 4 + tolerance, 'The aisle fits the entrance');
+    for (const bay of parking) {
+      assert.ok(Math.max(...bay.map(([, y]) => y)) <= -shoulderDepth + tolerance, 'All bays are behind the entrance');
+      assert.ok(Math.min(...bay.map(([, y]) => y)) >= Math.min(...ys) - tolerance, 'The aisle reaches every bay');
+    }
+  }
+}
+
+await scenario('8 m entrance with 12 bays behind the opening', narrowEntrance, {}, (result, input) => verifyDeepParking(result, input, 10));
+await scenario('Offset 6 m passage inside an 8 m entrance', offsetEntrance, {}, (result, input) => {
+  verifyDeepParking(result, input, 11);
+  for (const { accessLane } of result.concepts) {
+    assert.ok(Math.abs(Math.min(...accessLane.map(([x]) => x)) + 2.5) < tolerance);
+  }
+});
 await scenario('Deed 3128 shifted 70 m east', shiftedDeed, {}, (result, input) => {
   verifyFits(result, input);
   assert.equal(result.mode, 'scenario');

@@ -280,7 +280,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
               <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : current?.error ? 'Outline needs attention'
                 : evaluation?.status === 'outside-zone' ? 'Outside the supported zone' : noFit ? 'No fitting model' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
               {problem && <p>{problem}</p>}
-              {draft && !problem && <p>Tap the map to add corners. Your first edge is the frontage.</p>}
+              {draft && !problem && <p>Tap the map to add corners. The first straight side sets the frontage.</p>}
             </div>
             {draft ? <div className="draw-actions">
               <button className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>

@@ -1,10 +1,13 @@
-import { combine, contains } from './clipping';
+import { combine, contains, subtract } from './clipping';
 import { bounds, edges, rectangle, ringRegion, signedArea } from './geometry';
 import type { Concept, Region, Ring } from './types';
 
 export const aisleWidth = 6;
 const bayWidth = 2.4;
 const bayDepth = 5;
+const initialBayDepth = 3;
+const aisleEndClearance = 2;
+const depthTolerance = 0.0001;
 
 export const designs = [
   {
@@ -41,25 +44,62 @@ export function filedParking(design: Design, units: number): ParkingLayout {
   return { lane, bays, paving: combine([lane, ...bays, design.walk, rectangle(22, -50, 36, -44)].map(ringRegion)) };
 }
 
+type DepthRange = [start: number, end: number];
+
+// A strip is usable only at depths where its entire width lies inside the plot.
+// Project the pieces outside the plot onto the depth axis to find the gaps.
+function clearDepths(plot: Region, left: number, right: number, start: number, end: number): DepthRange[] {
+  if (end <= start) return [];
+  const strip = ringRegion(rectangle(left, start, right, end));
+  const blocked = subtract(strip, plot).map(([shell]) => bounds(shell)).sort((a, b) => a.bottom - b.bottom);
+  const clear: DepthRange[] = [];
+  let cursor = start;
+  for (const { bottom, top } of blocked) {
+    if (bottom > cursor) clear.push([cursor, Math.min(bottom, end)]);
+    cursor = Math.max(cursor, top);
+  }
+  if (cursor < end) clear.push([cursor, end]);
+  return clear;
+}
+
+function rowStart(clear: DepthRange[], count: number) {
+  if (!count) return 0;
+  return clear.find(([start, end]) => end - start + depthTolerance >= count * bayWidth)?.[0];
+}
+
 // Coordinates in this function run along the frontage and inward from it. Every
 // slot shares an edge with one uninterrupted aisle beginning at depth zero.
 export function* parkingLayouts(plot: Region, frontage: number, units: number): Generator<ParkingLayout> {
   const width = frontage - aisleWidth;
-  if (width < -0.0001) return;
+  if (width < -depthTolerance) return;
   const end = Math.max(0, width);
   const slices = Math.min(30, Math.max(1, Math.ceil(end / 1.8)));
   const offsets = Array.from({ length: slices + 1 }, (_, index) => index * end / slices);
   offsets.sort((a, b) => Math.min(a, end - a) - Math.min(b, end - b));
-  const bayStart = 3;
+  const vertices = plot.flat(2);
+  const { top: lotDepth } = bounds(vertices);
+  // Try parcel-aligned aisle edges as well as regularly spaced offsets. A
+  // narrow, offset passage can fall between the regular samples.
+  const alignedOffsets = vertices.flatMap(([x]) => [x, x - aisleWidth]).filter((x) => x > 0 && x < end);
   const arrangements = [[units, 0], [0, units], [Math.ceil(units / 2), Math.floor(units / 2)]];
 
-  for (const x of offsets) {
+  for (const x of new Set([...offsets, ...alignedOffsets])) {
+    const [entry] = clearDepths(plot, x, x + aisleWidth, 0, lotDepth);
+    if (!entry || entry[0] !== 0) continue;
+    const lastBay = entry[1] - aisleEndClearance;
+    const leftClear = clearDepths(plot, x - bayDepth, x, initialBayDepth, lastBay);
+    const rightClear = clearDepths(plot, x + aisleWidth, x + aisleWidth + bayDepth, initialBayDepth, lastBay);
+
     for (const [left, right] of arrangements) {
-      const lane = rectangle(x, 0, x + aisleWidth, bayStart + Math.max(left, right) * bayWidth + 2);
+      const leftStart = rowStart(leftClear, left);
+      const rightStart = rowStart(rightClear, right);
+      if (leftStart === undefined || rightStart === undefined) continue;
+      const lastStall = Math.max(leftStart + left * bayWidth, rightStart + right * bayWidth);
+      const lane = rectangle(x, 0, x + aisleWidth, lastStall + aisleEndClearance);
       if (!contains(plot, lane)) continue;
-      const rows = [[left, x - bayDepth], [right, x + aisleWidth]];
+      const rows = [[left, x - bayDepth, leftStart], [right, x + aisleWidth, rightStart]];
       const bays: Ring[] = [];
-      for (const [count, start] of rows) {
+      for (const [count, start, bayStart] of rows) {
         if (!count || !contains(plot, rectangle(start, bayStart, start + bayDepth, bayStart + count * bayWidth))) continue;
         for (let i = 0; i < count; i++) {
           const depth = bayStart + i * bayWidth;

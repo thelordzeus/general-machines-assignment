@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { frontageRun } from '@/lib/geometry';
 import type { Concept, Evaluation, Point, Polygon, Region, Ring, Scenario, SiteContext } from '@/lib/types';
 
 interface Props {
@@ -258,9 +259,7 @@ export function Scene3D({ context, scenario, evaluation, concept, showEnvelope, 
     const { study: group, repaint } = built.current;
     surface(group, [[scenario.parcel]], '#334f3c', 0.06);
     trace(group, scenario.parcel, '#dff1ce', 0.13);
-    const a = scenario.parcel[scenario.frontage];
-    const b = scenario.parcel[(scenario.frontage + 1) % scenario.parcel.length];
-    trace(group, [a, b], '#ffcd88', 0.18, false);
+    trace(group, frontageRun(scenario.parcel, scenario.frontage).line, '#ffcd88', 0.18, false);
 
     if (concept) {
       surface(group, showEnvelope ? concept.allowance.planting : concept.planting, '#477e50', 0.075);

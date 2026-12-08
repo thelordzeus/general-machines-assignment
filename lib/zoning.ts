@@ -4,7 +4,7 @@ import { areaTolerance, combine, contains, expand, intersect, subtract } from '.
 import { aisleWidth, designs, filedParking, fitPlates, noParking, parkingLayouts } from './fitting';
 import type { Design, ParkingLayout } from './fitting';
 import {
-  areaOf, bounds, dot, edges, halfPlane, isSimpleParcel, length, maxCoordinate, maxParcelCorners,
+  areaOf, bounds, dot, edges, frontageRun, halfPlane, isSimpleParcel, length, maxCoordinate, maxParcelCorners,
   minus, multiply, plus, ringRegion, segmentClearance, setbackBuffer, signedArea,
 } from './geometry';
 import { filedParcel, site, sources } from './site';
@@ -120,7 +120,7 @@ export function evaluate(input: Scenario): Evaluation {
   const buildingHeight = storeys * floorHeight;
   const plot = ringRegion(parcel);
   const sides = edges(parcel);
-  const [a, b] = sides[frontage];
+  const { line: [a, b], edgeIndices: streetEdges } = frontageRun(parcel, frontage);
   const frontageLength = length(minus(b, a));
   const tangent = multiply(minus(b, a), 1 / frontageLength);
   const inward = multiply([-tangent[1], tangent[0]], Math.sign(signed));
@@ -161,7 +161,7 @@ export function evaluate(input: Scenario): Evaluation {
   const privateSetback = storeys >= 3 || buildingHeight > 9 ? 3 : 2;
   const allAround = buildingHeight > 15 ? 2 : apartments ? 1 : 0;
   const frontSetback = Math.max(allAround, requiredFrontageSetback(roadWidth, storeys > 2 || buildingHeight > 8));
-  const privateEdges = sides.filter((_, i) => i !== frontage);
+  const privateEdges = sides.filter((_, i) => !streetEdges.has(i));
   const privateBands = combine(privateEdges.map(([p, q]) => setbackBuffer(p, q, privateSetback)));
   const inset = subtract(plot, privateBands);
   const setbackGround = intersect(inset, halfPlane(origin, inward, frontSetback));
