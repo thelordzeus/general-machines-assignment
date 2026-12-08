@@ -1,7 +1,8 @@
-import clipping from 'polygon-clipping';
 import type { Point, Region, Ring } from './types';
 
 const tolerance = 1e-7;
+export const maxCoordinate = 1_000;
+export const maxParcelCorners = 256;
 
 export const plus = ([ax, ay]: Point, [bx, by]: Point): Point => [ax + bx, ay + by];
 export const minus = ([ax, ay]: Point, [bx, by]: Point): Point => [ax - bx, ay - by];
@@ -25,17 +26,11 @@ export function areaOf(region: Region) {
   }, 0);
 }
 
-export function intersect(a: Region, b: Region): Region {
-  return a.length && b.length ? clipping.intersection(a, b) : [];
-}
-
-export function subtract(a: Region, b: Region): Region {
-  return a.length && b.length ? clipping.difference(a, b) : a;
-}
-
-export function combine(regions: Region[]): Region {
-  const parts = regions.filter((region) => region.length);
-  return parts.length ? clipping.union(parts[0], ...parts.slice(1)) : [];
+export function bounds(points: Ring) {
+  return {
+    left: Math.min(...points.map(([x]) => x)), right: Math.max(...points.map(([x]) => x)),
+    bottom: Math.min(...points.map(([, y]) => y)), top: Math.max(...points.map(([, y]) => y)),
+  };
 }
 
 export function rectangle(left: number, bottom: number, right: number, top: number): Ring {
@@ -104,28 +99,11 @@ export function setbackBuffer(a: Point, b: Point, distance: number): Region {
 
 export function halfPlane(point: Point, normal: Point, offset: number): Region {
   // Larger than the full coordinate domain accepted by the scenario API.
-  const span = 2_000;
+  const span = 4 * maxCoordinate;
   const tangent: Point = [-normal[1], normal[0]];
   const center = plus(point, multiply(normal, offset));
   const left = plus(center, multiply(tangent, span));
   const right = plus(center, multiply(tangent, -span));
   const depth = multiply(normal, span * 2);
   return ringRegion([left, right, plus(right, depth), plus(left, depth)]);
-}
-
-export function segmentInRectangle(a: Point, b: Point, minimum: Point, maximum: Point) {
-  const delta = minus(b, a);
-  let start = 0;
-  let end = 1;
-  for (const i of [0, 1] as const) {
-    if (Math.abs(delta[i]) < tolerance) {
-      if (a[i] < minimum[i] || a[i] > maximum[i]) return 0;
-    } else {
-      const t1 = (minimum[i] - a[i]) / delta[i];
-      const t2 = (maximum[i] - a[i]) / delta[i];
-      start = Math.max(start, Math.min(t1, t2));
-      end = Math.min(end, Math.max(t1, t2));
-    }
-  }
-  return Math.max(0, end - start) * length(delta);
 }

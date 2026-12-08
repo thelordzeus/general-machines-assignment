@@ -1,19 +1,21 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
+import { areaTolerance, combine, contains, expand, intersect, subtract } from './clipping';
+import { aisleWidth, designs, filedParking, fitPlates, noParking, parkingLayouts } from './fitting';
+import type { Design, ParkingLayout } from './fitting';
 import {
-  areaOf, combine, dot, edges, halfPlane, intersect, isSimpleParcel, length, minus,
-  multiply, plus, rectangle, ringRegion, segmentClearance, segmentInRectangle,
-  setbackBuffer, signedArea, subtract,
+  areaOf, bounds, dot, edges, halfPlane, isSimpleParcel, length, maxCoordinate, maxParcelCorners,
+  minus, multiply, plus, ringRegion, segmentClearance, setbackBuffer, signedArea,
 } from './geometry';
 import { filedParcel, site, sources } from './site';
-import type { Check, Concept, EnvelopeBand, Evaluation, Point, Ring, Scenario, SiteContext } from './types';
+import type { Check, Concept, Evaluation, MassingAllowance, Point, Region, Ring, Scenario, SiteContext } from './types';
 
 const context = contextJSON as SiteContext;
 const epsilon = 0.001;
-const dimensions = z.number().min(-400).max(400);
+const dimensions = z.number().min(-maxCoordinate).max(maxCoordinate);
 
 export const scenarioSchema = z.object({
-  parcel: z.array(z.tuple([dimensions, dimensions])).min(3).max(32),
+  parcel: z.array(z.tuple([dimensions, dimensions])).min(3).max(maxParcelCorners),
   frontage: z.number().int().min(0),
   roadWidth: z.number().min(2).max(40),
   use: z.enum(['apartments', 'house']),
@@ -21,168 +23,288 @@ export const scenarioSchema = z.object({
   floorHeight: z.number().min(2.6).max(4.5),
   scale: z.number().min(0.6).max(1.4),
 }).refine((data) => data.frontage < data.parcel.length && isSimpleParcel(data.parcel), {
-  message: 'Draw an outline with distinct corners, no crossing edges and at least 25 m².',
+  message: 'Draw a plot with distinct corners, no crossing edges and at least 25 m².',
 });
-
-const designs = [
-  {
-    id: 'courtyard', name: 'Courtyard Wing',
-    description: 'A C-shaped footprint frames a sheltered garden on three sides.',
-    footprint: [[-30, -46], [4, -46], [4, -39], [-21, -39], [-21, -23], [4, -23], [4, -16], [-30, -16]] as Ring,
-    center: [-13, -31] as Point,
-    walk: rectangle(4, -37, 27, -35),
-  },
-  {
-    id: 'garden', name: 'Garden Bar',
-    description: 'A compact linear footprint keeps a continuous garden toward the street.',
-    footprint: rectangle(-26, -43, 11, -28),
-    center: [-7.5, -35.5] as Point,
-    walk: rectangle(11, -35.5, 27, -33.5),
-  },
-] as const;
-
-function above(value: number, minimum: number) {
-  return value + epsilon >= minimum;
-}
-
-function below(value: number, maximum: number) {
-  return value - epsilon <= maximum;
-}
 
 function number(value: number, digits = 2) {
   return new Intl.NumberFormat('en', { maximumFractionDigits: digits }).format(value);
 }
 
-function area(value: number) { return `${number(value)} m²`; }
-function metres(value: number) { return `${number(value)} m`; }
+const area = (value: number) => `${number(value)} m²`;
+const metres = (value: number) => `${number(value, 3)} m`;
+const above = (value: number, minimum: number) => value + epsilon >= minimum;
+const below = (value: number, maximum: number) => value - epsilon <= maximum;
 
 function check(id: string, label: string, pass: boolean, value: string, requirement: string, source?: string): Check {
   return { id, label, status: pass ? 'pass' : 'fail', value, requirement, source };
 }
 
-function requiredFrontageSetback(width: number, appliesHeightTier: boolean) {
-  if (!appliesHeightTier) return width < 6 ? 3 - width / 2 : 0;
+function requiredFrontageSetback(width: number, tallerBuilding: boolean) {
+  if (!tallerBuilding) return width < 6 ? 3 - width / 2 : 0;
   if (width < 10) return 6 - width / 2;
   if (width <= 20) return width / 10;
   return 2;
+}
+
+function minimumOpenArea(plot: number, plate: number, floors: number) {
+  return Math.max(plot * 0.3, plate * floors * 0.06, plate * 0.3);
+}
+
+// Move a cut across the plantable ground until it covers the required reserve.
+function areaSlice(region: Region, target: number, origin: Point, axis: Point): Region {
+  if (target <= 0 || !region.length) return [];
+  if (areaOf(region) <= target) return region;
+  const depths = region.flat(2).map((point) => dot(minus(point, origin), axis));
+  let left = Math.min(...depths);
+  let right = Math.max(...depths);
+  let selected: Region = [];
+  for (let i = 0; i < 24; i++) {
+    const depth = (left + right) / 2;
+    const slice = intersect(region, halfPlane(origin, axis, depth));
+    if (areaOf(slice) > target) {
+      left = depth;
+    } else {
+      selected = slice;
+      right = depth;
+    }
+  }
+  return selected;
+}
+
+function componentContaining(region: Region, building: Region): Region {
+  const component = region.find((polygon) => areaOf(intersect([polygon], building)) > areaTolerance);
+  return component ? [component] : [];
+}
+
+// Grow around the fitting concept and clip against its own buildable component.
+// A disconnected strip elsewhere on the site cannot add space to this mass.
+function growEnvelope(building: Region, available: Region, cap: number): Region {
+  if (areaOf(available) <= cap) return available;
+  const { left, right, bottom, top } = bounds(available.flat(2));
+  let low = 0;
+  let high = Math.hypot(right - left, top - bottom);
+  let chosen = building;
+  for (let i = 0; i < 22; i++) {
+    const distance = (low + high) / 2;
+    const grown = componentContaining(intersect(available, expand(building, distance)), building);
+    if (grown.length && areaOf(grown) <= cap - 0.006) {
+      chosen = grown;
+      low = distance;
+    } else {
+      high = distance;
+    }
+  }
+  return chosen;
+}
+
+function footprintCap(plot: number, available: number, pavement: number, floors: number, profileGfa: number) {
+  return [
+    { area: available, rule: 'Setbacks and height' },
+    { area: plot * 5 / floors, rule: 'Floor area ratio' },
+    { area: Math.min(plot * 0.7, plot / (1 + 0.06 * floors), plot / 1.3), rule: 'Open space' },
+    { area: plot - 2 * pavement, rule: 'Permeable planting' },
+    { area: profileGfa / floors, rule: 'Residential study limit' },
+  ].reduce((smallest, candidate) => candidate.area < smallest.area ? candidate : smallest);
 }
 
 export function evaluate(input: Scenario): Evaluation {
   const { parcel, frontage, roadWidth, use, storeys, floorHeight, scale } = input;
   const signed = signedArea(parcel);
   const plotArea = Math.abs(signed);
-  const isApartments = use === 'apartments';
+  const apartments = use === 'apartments';
   const buildingHeight = storeys * floorHeight;
-  const aboveBasicStreetTier = storeys > 2 || buildingHeight > 8;
-  const privateSetback = storeys >= 3 || buildingHeight > 9 ? 3 : 2;
-  const facadeHeight = privateSetback === 3 ? 22.99 : 9;
-  const scopeHeight = isApartments && aboveBasicStreetTier ? facadeHeight : 8;
   const plot = ringRegion(parcel);
   const sides = edges(parcel);
   const [a, b] = sides[frontage];
   const frontageLength = length(minus(b, a));
   const tangent = multiply(minus(b, a), 1 / frontageLength);
   const inward = multiply([-tangent[1], tangent[0]], Math.sign(signed));
-  const [farA, farB] = [a, b].map((point) => plus(point, multiply(inward, -roadWidth)));
+  const along: Point = [-inward[1], inward[0]];
+  const origin = dot(tangent, along) > 0 ? a : b;
+  const toLocal = (point: Point): Point => [dot(minus(point, origin), along), dot(minus(point, origin), inward)];
+  const toWorld = ([x, y]: Point): Point => plus(origin, plus(multiply(along, x), multiply(inward, y)));
+  const depthOf = (point: Point) => dot(minus(point, origin), inward);
+  const geometryFiled = frontage === 0 && parcel.length === filedParcel.length
+    && parcel.every(([x, y], index) => x === filedParcel[index][0] && y === filedParcel[index][1]);
+  const road: Evaluation['road'] = {
+    near: [a, b],
+    far: [plus(a, multiply(inward, -roadWidth)), plus(b, multiply(inward, -roadWidth))],
+    inward,
+  };
+  const base: Evaluation = {
+    status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null,
+    frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [],
+    mode: geometryFiled && roadWidth === site.frontageWidth ? 'filed' : 'scenario',
+    envelope: [], concepts: [],
+  };
+
+  if (areaOf(subtract(plot, context.zone)) > areaTolerance) {
+    return { ...base, status: 'outside-zone', message: 'The outline extends outside mapped Yo.7-10. Move it inside the supported zone to see allowances.' };
+  }
+
+  const maxFloorArea = 5 * plotArea;
+  const profileFloorArea = apartments ? buildingHeight >= 15 ? 1_000 : 1_999.99 : 300;
+  const profileHeight = apartments ? 22.99 : 8;
+  if (!below(buildingHeight, profileHeight) || (!apartments && storeys > 2)) {
+    return {
+      ...base, status: 'outside-profile', maxFloorArea, profileFloorArea, heightLimit: profileHeight,
+      message: 'This height or storey count is outside the supported residential profile.',
+    };
+  }
+
+  const privateSetback = storeys >= 3 || buildingHeight > 9 ? 3 : 2;
+  const allAround = buildingHeight > 15 ? 2 : apartments ? 1 : 0;
+  const frontSetback = Math.max(allAround, requiredFrontageSetback(roadWidth, storeys > 2 || buildingHeight > 8));
   const privateEdges = sides.filter((_, i) => i !== frontage);
-  const geometryDerived = JSON.stringify(parcel) === JSON.stringify(filedParcel) && frontage === 0;
-  const inZone = areaOf(subtract(plot, context.zone)) <= 0.01;
-  const frontSetback = Math.max(isApartments ? 1 : 0, requiredFrontageSetback(roadWidth, aboveBasicStreetTier));
-  const privateBuffers = combine(privateEdges.map(([p, q]) => setbackBuffer(p, q, privateSetback)));
-  const withinPrivateSetbacks = subtract(plot, privateBuffers);
-  const groundEnvelope = intersect(withinPrivateSetbacks, halfPlane(a, inward, frontSetback));
-  const above15 = scopeHeight > 15 && frontSetback < 2;
-  const envelope: EnvelopeBand[] = [];
+  const privateBands = combine(privateEdges.map(([p, q]) => setbackBuffer(p, q, privateSetback)));
+  const inset = subtract(plot, privateBands);
+  const setbackGround = intersect(inset, halfPlane(origin, inward, frontSetback));
+  const heightLimit = Math.min(profileHeight, Math.max(0, ...setbackGround.flat(2).map((point) => 2 * (roadWidth + depthOf(point)))));
+  const buildGround = intersect(setbackGround, halfPlane(origin, inward, Math.max(frontSetback, buildingHeight / 2 - roadWidth)));
+  const result: Evaluation = { ...base, maxFloorArea, profileFloorArea, frontSetback, privateSetback, heightLimit, setbackRegion: buildGround, buildableArea: 0 };
 
-  function addEnvelope(ground: typeof groundEnvelope, maximum: number) {
-    // Split the roof where the street height plane meets the class ceiling.
-    const roofTransition = maximum / 2 - roadWidth;
-    const street = intersect(ground, halfPlane(a, multiply(inward, -1), -roofTransition));
-    const flat = intersect(ground, halfPlane(a, inward, roofTransition));
-    if (areaOf(street) > epsilon) envelope.push({ region: street, roof: 'street' });
-    if (areaOf(flat) > epsilon) envelope.push({ region: flat, roof: 'scope', height: maximum });
+  if (areaOf(buildGround) < areaTolerance) {
+    return { ...result, message: 'No building plate at this height fits inside the modeled setbacks.' };
   }
 
-  if (above15) {
-    addEnvelope(intersect(groundEnvelope, halfPlane(a, multiply(inward, -1), -2)), 15);
-    addEnvelope(intersect(groundEnvelope, halfPlane(a, inward, 2)), scopeHeight);
-  } else {
-    addEnvelope(groundEnvelope, scopeHeight);
-  }
-
-  const concepts = designs.map((design): Concept => {
-    const conceptScale = isApartments ? scale : scale * 0.42;
-    const footprint = design.footprint.map((point) => plus(design.center, multiply(minus(point, design.center), conceptScale)));
+  function candidate(design: Design, footprint: Ring, layout: ParkingLayout, units: number): Concept | null {
     const building = ringRegion(footprint);
-    const footprintArea = areaOf(building);
+    const footprintArea = Math.abs(signedArea(footprint));
     const floorArea = footprintArea * storeys;
     const outsideArea = areaOf(subtract(building, plot));
-    const frontDistance = Math.min(...footprint.map((point) => dot(minus(point, a), inward)));
-    const measuredSide = Math.min(...privateEdges.flatMap(([p, q]) => edges(footprint).map(([r, s]) => segmentClearance(p, q, r, s))));
-    const largeBuilding = floorArea >= 2_000 || (buildingHeight >= 15 && floorArea > 1_000);
-    const roadSetback = requiredFrontageSetback(roadWidth, largeBuilding || aboveBasicStreetTier);
-    const statutoryHeight = Math.max(0, 2 * (roadWidth + frontDistance));
-    const units = isApartments ? storeys * 4 : 1;
-    const candidateBays = Array.from({ length: units }, (_, i) => rectangle(22, -11.4 - 2.4 * i, 27, -9 - 2.4 * i));
-    const pavedDrive = ringRegion(rectangle(27, -50, 33, 6));
-    const coreDrive = ringRegion(rectangle(27, -50, 33, -6));
-    const parking = candidateBays.filter((bay) => {
-      return areaOf(subtract(ringRegion(bay), plot)) <= epsilon && areaOf(intersect(ringRegion(bay), building)) <= epsilon;
-    });
-    const paving = subtract(intersect(plot, combine([
-      pavedDrive, ringRegion(design.walk), ringRegion(rectangle(22, -50, 36, -44)),
-      ...candidateBays.map(ringRegion),
-    ])), building);
+    const frontDistance = Math.min(...footprint.map(depthOf));
+    const sideDistance = Math.min(...privateEdges.flatMap(([p, q]) =>
+      edges(footprint).map(([r, s]) => segmentClearance(p, q, r, s))));
+    const pavement = areaOf(layout.paving);
+    const pavementConflict = areaOf(intersect(layout.paving, building));
+    if (areaOf(subtract(layout.paving, plot)) > areaTolerance || pavementConflict > areaTolerance) return null;
     const open = subtract(plot, building);
-    const planting = subtract(open, paving);
+    const planting = subtract(open, layout.paving);
     const openArea = areaOf(open);
     const plantedArea = areaOf(planting);
-    const requiredOpen = Math.max(plotArea * 0.3, floorArea * 0.06, footprintArea * 0.3);
-    const openingWidth = segmentInRectangle(a, b, [27, -6], [33, 6]);
-    const allAround = buildingHeight > 15 ? 2 : (use === 'house' && floorArea <= 300 ? 0 : 1);
-    const roadClearance = Math.max(allAround, roadSetback);
-    const drivewayClear = areaOf(subtract(coreDrive, plot)) <= epsilon && areaOf(intersect(coreDrive, building)) <= epsilon;
-    const scopeOk = isApartments
-      ? below(buildingHeight, scopeHeight) && !largeBuilding
-      : storeys <= 2 && below(buildingHeight, 8) && below(floorArea, 300);
+    const minimumOpen = minimumOpenArea(plotArea, footprintArea, storeys);
+    const roofLimit = 2 * (roadWidth + frontDistance);
 
     const checks: Check[] = [
-      check('zone', 'Yo.7-10 coverage', inZone, inZone ? 'Inside mapped zone' : 'Crosses mapped boundary', 'The plot stays within the BMA zone polygon.', sources.zoning),
-      check('scope', 'Residential profile', scopeOk, `${storeys} ${storeys === 1 ? 'storey' : 'storeys'} · ${area(floorArea)}`, isApartments ? 'Small apartment model. Below 23 m and 2,000 m². From 15 m, at most 1,000 m².' : 'Detached-house model. Up to 2 storeys, 8 m and 300 m².', sources.planningLaw),
-      check('lot', 'Footprint inside plot', outsideArea <= epsilon, `${area(outsideArea)} outside`, 'All proposed floor plates stay within the plot.'),
-      check('far', 'Floor area ratio', below(floorArea, 5 * plotArea), `${number(floorArea / plotArea)} : 1`, `Maximum 5 : 1 (${area(5 * plotArea)} for this plot).`, sources.planningRatios),
-      check('open', 'Qualifying open space', above(openArea, requiredOpen), area(openArea), `At least ${area(requiredOpen)} from the applicable area and GFA tests.`, sources.openSpaceLaw),
-      check('plant', 'Permeable planting', above(plantedArea, 0.5 * openArea), area(plantedArea), `At least 50% of provided qualifying open space (${area(0.5 * openArea)}).`, sources.planningRatios),
-      check('front', 'Street setback', above(frontDistance, roadClearance), metres(frontDistance), `At least ${metres(roadClearance)} inside the modeled frontage.`, sources.buildingLaw),
-      check('private', 'Private-edge clearance', above(measuredSide, privateSetback), metres(measuredSide), `At least ${metres(privateSetback)} for the modeled façades with openings.`, sources.sideLaw),
-      check('height', 'Street height plane', below(buildingHeight, statutoryHeight), metres(buildingHeight), `Maximum ${metres(statutoryHeight)} at the closest roof point to the opposite modeled road edge.`, sources.buildingLaw),
+      check('zone', 'Yo.7-10 coverage', true, 'Inside mapped zone', 'The outline is inside the BMA zone polygon.', sources.zoning),
+      check('scope', 'Residential profile', below(floorArea, profileFloorArea), `${storeys} ${storeys === 1 ? 'storey' : 'storeys'} · ${area(floorArea)}`, apartments ? 'Small apartment model. Below 23 m and 2,000 m². From 15 m, at most 1,000 m².' : 'Detached-house model. Up to 2 storeys, 8 m and 300 m².', sources.planningLaw),
+      check('lot', 'Footprint inside plot', outsideArea <= areaTolerance, `${area(outsideArea)} outside`, 'All proposed floor plates stay within the plot.', sources.plan),
+      check('far', 'Floor area ratio', below(floorArea, maxFloorArea), `${number(floorArea / plotArea)} : 1`, `Maximum 5 : 1 (${area(maxFloorArea)} for this plot).`, sources.planningRatios),
+      check('open', 'Qualifying open space', above(openArea, minimumOpen), area(openArea), `At least ${area(minimumOpen)} from the area and GFA tests.`, sources.openSpaceLaw),
+      check('plant', 'Permeable planting', above(plantedArea, 0.5 * openArea), area(plantedArea), `At least 50% of provided open space (${area(0.5 * openArea)}).`, sources.planningRatios),
+      check('front', 'Street setback', above(frontDistance, frontSetback), metres(frontDistance), `At least ${metres(frontSetback)} inside the modeled frontage.`, sources.buildingLaw),
+      check('private', 'Private-edge clearance', above(sideDistance, privateSetback), metres(sideDistance), `At least ${metres(privateSetback)} for the modeled façades with openings.`, sources.sideLaw),
+      check('height', 'Street height plane', below(buildingHeight, roofLimit), metres(buildingHeight), `Maximum ${metres(roofLimit)} at the closest roof point to the opposite modeled road edge.`, sources.buildingLaw),
     ];
 
-    if (isApartments) {
+    if (apartments && layout.lane) {
+      const lane = bounds(layout.lane.map(toLocal));
+      const width = lane.right - lane.left;
+      const continuous = Math.abs(lane.bottom) <= epsilon && lane.left >= -epsilon && lane.right <= frontageLength + epsilon
+        && contains(plot, layout.lane) && layout.bays.every((bay) => {
+          const stall = bounds(bay.map(toLocal));
+          return (Math.abs(stall.right - lane.left) <= epsilon || Math.abs(stall.left - lane.right) <= epsilon)
+            && stall.bottom >= lane.bottom - epsilon && stall.top <= lane.top + epsilon;
+        });
       checks.push(
-        check('parking', 'Parking provision', parking.length >= units && floorArea >= units * 60, `${parking.length} bays · ${units} units`, `One 2.4 × 5 m bay per modeled unit of at least 60 m².`, sources.parkingLaw),
-        check('access', 'Driveway and aisle width', above(openingWidth, 6) && drivewayClear && (units < 15 || above(roadWidth, 6)), metres(openingWidth), '6 m two-way opening and aisle. At 15+ bays the connecting street must be at least 6 m.', sources.accessLaw),
+        check('parking', 'Parking provision', layout.bays.length === units && above(floorArea, units * 60),
+          `${layout.bays.length} bays · ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw),
+        check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (units < 15 || roadWidth >= 6),
+          `${metres(width)} aisle · ${metres(roadWidth)} road`, 'Continuous 6 m lane from frontage to each bay. A 6 m approach is required at 15+ bays.', sources.accessLaw),
       );
     }
+    if ((apartments && !layout.lane) || checks.some(({ status }) => status === 'fail')) return null;
 
     checks.push({
-      id: 'survey', label: 'Survey and road alignment', status: 'review', value: 'Plan-derived',
+      id: 'survey', label: 'Survey and road alignment', status: 'review', value: geometryFiled ? 'Plan-derived' : 'Scenario',
       requirement: 'Confirm cadastral corners, legal road edges and the height datum against survey control.', source: sources.road,
     });
+
+    const available = componentContaining(subtract(buildGround, layout.paving), building);
+    if (!contains(available, footprint)) return null;
+    const cap = footprintCap(plotArea, areaOf(available), pavement, storeys, profileFloorArea);
+    const allocated = growEnvelope(building, available, cap.area);
+    const allocatedArea = areaOf(allocated);
+    const reservedOpen = subtract(plot, allocated);
+    const allowedOpenArea = areaOf(reservedOpen);
+    const minimumPlantedArea = allowedOpenArea * 0.5;
+    const allowance: MassingAllowance = {
+      region: allocated,
+      planting: areaSlice(subtract(reservedOpen, layout.paving), minimumPlantedArea + 0.015, origin, inward),
+      footprintArea: allocatedArea,
+      floorArea: allocatedArea * storeys,
+      height: buildingHeight,
+      openArea: allowedOpenArea,
+      minimumOpenArea: minimumOpenArea(plotArea, allocatedArea, storeys),
+      minimumPlantedArea,
+      limitingRule: cap.rule,
+    };
 
     return {
       id: design.id, name: design.name, description: design.description, footprint, floorArea,
       height: buildingHeight, footprintArea, openArea, plantedArea, far: floorArea / plotArea,
-      units, paving, planting, parking, checks,
+      units, paving: layout.paving, planting, parking: layout.bays, accessLane: layout.lane,
+      checks, allowance,
     };
-  });
+  }
 
+  const concepts = new Map<Concept['id'], Concept>();
+  const requestedScale = scale * (apartments ? 1 : 0.42);
+  if (geometryFiled) {
+    const units = apartments ? 4 * storeys : 1;
+    for (const design of designs) {
+      const center: Point = [...design.center];
+      const footprint = design.footprint.map((point) => plus(center, multiply(minus(point, center), requestedScale)));
+      const placed = candidate(design, footprint, apartments ? filedParking(design, units) : noParking, units);
+      if (placed) concepts.set(placed.id, placed);
+    }
+  }
+
+  const localPlot = ringRegion(parcel.map(toLocal));
+  function fit(layout: ParkingLayout, units: number) {
+    const worldLayout: ParkingLayout = {
+      lane: layout.lane?.map(toWorld) ?? null, bays: layout.bays.map((bay) => bay.map(toWorld)),
+      paving: layout.paving.map((polygon) => polygon.map((ring) => ring.map(toWorld))),
+    };
+    const available = subtract(buildGround, worldLayout.paving);
+    const cap = footprintCap(plotArea, areaOf(available), areaOf(worldLayout.paving), storeys, profileFloorArea);
+    const localAvailable = available.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
+    const minimum = apartments ? units * 60 / storeys : 30;
+    for (const { design, footprint } of fitPlates(localAvailable, minimum, cap.area - 0.03, requestedScale)) {
+      if (concepts.has(design.id)) continue;
+      const placed = candidate(design, footprint.map(toWorld), worldLayout, units);
+      if (placed) concepts.set(placed.id, placed);
+    }
+  }
+
+  if (concepts.size < 2) {
+    if (apartments) {
+      for (let perFloor = 4; perFloor >= 1 && concepts.size < 2; perFloor--) {
+        const units = perFloor * storeys;
+        if (units >= 15 && roadWidth < 6) continue;
+        if (areaOf(buildGround) < perFloor * 60) continue;
+        for (const layout of parkingLayouts(localPlot, frontageLength, units)) {
+          fit(layout, units);
+          if (concepts.size === 2) break;
+        }
+      }
+    } else {
+      fit(noParking, 1);
+    }
+  }
+
+  const fitted = designs.flatMap(({ id }) => concepts.get(id) ?? []);
+  const first = fitted[0]?.allowance;
+  const message = fitted.length < 2
+    ? fitted.length === 1
+      ? 'One concept fits. A second fitting layout could not be found for these inputs.'
+      : apartments
+        ? 'No concept was found with a fitting plate and a continuous 6 m parking aisle at this frontage.'
+        : 'No detached-house concept fits this outline and height.'
+    : undefined;
   return {
-    area: plotArea, maxFloorArea: 5 * plotArea, frontageLength, frontSetback, privateSetback,
-    buildableArea: areaOf(groundEnvelope), heightLimit: scopeHeight,
-    mode: geometryDerived && roadWidth === site.frontageWidth ? 'filed' : 'scenario',
-    road: { near: [a, b], far: [farA, farB], inward },
-    envelope,
-    concepts: [concepts[0], concepts[1]],
+    ...result, status: first ? 'ready' : 'no-fit', message, concepts: fitted,
+    buildableArea: first?.footprintArea ?? 0,
+    envelope: first ? [{ region: first.region, roof: 'scope', height: first.height }] : [],
   };
 }

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
+import clipping from 'clipper-lib';
+
+const baseUrl = process.argv[2] ?? 'http://127.0.0.1:3000';
+const endpoint = new URL('/api/evaluate', baseUrl);
+const common = { frontage: 0, roadWidth: 6, use: 'apartments', storeys: 3, floorHeight: 3.6, scale: 1 };
+const rectangle = [[-42, 0], [42, 0], [42, -64], [-42, -64]];
+const notch = [[-42, 6], [42, 6], [42, 1], [25, 1], [25, -1], [42, -1], [42, -64], [-42, -64]];
+const brokenDrive = [[-42, 0], [42, 0], [42, -2], [25, -2], [25, -4], [42, -4], [42, -64], [-42, -64]];
+const narrowNeck = [[-10, 0], [10, 0], [10, -2], [2, -2], [2, -8], [20, -8], [20, -45], [-20, -45], [-20, -8], [-2, -8], [-2, -2], [-10, -2]];
+const precision = 10_000;
+const tolerance = 0.025;
+
+const ringArea = (ring) => Math.abs(ring.reduce((sum, [x, y], i) => {
+  const [nextX, nextY] = ring[(i + 1) % ring.length];
+  return sum + x * nextY - y * nextX;
+}, 0) / 2);
+const regionArea = (region) => region.reduce((sum, [outer, ...holes]) =>
+  sum + ringArea(outer) - holes.reduce((total, ring) => total + ringArea(ring), 0), 0);
+
+function clippedArea(subject, clip, operation) {
+  function paths(region) {
+    return region.flatMap((polygon) => polygon.map((ring, i) => {
+      const path = ring.map(([x, y]) => ({ X: Math.round(x * precision), Y: Math.round(y * precision) }));
+      return clipping.Clipper.Orientation(path) === (i === 0) ? path : path.reverse();
+    }));
+  }
+  const engine = new clipping.Clipper();
+  engine.AddPaths(paths(subject), clipping.PolyType.ptSubject, true);
+  engine.AddPaths(paths(clip), clipping.PolyType.ptClip, true);
+  const result = [];
+  engine.Execute(operation, result, clipping.PolyFillType.pftNonZero, clipping.PolyFillType.pftNonZero);
+  return Math.abs(result.reduce((sum, path) => sum + clipping.Clipper.Area(path), 0)) / precision ** 2;
+}
+
+const difference = (a, b) => clippedArea(a, b, clipping.ClipType.ctDifference);
+const overlap = (a, b) => clippedArea(a, b, clipping.ClipType.ctIntersection);
+
+async function scenario(name, parcel, edits, assertResult, expectedHttp = 200) {
+  const input = { parcel, ...common, ...edits };
+  const start = performance.now();
+  const response = await fetch(endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input), signal: AbortSignal.timeout(10_000),
+  });
+  assert.equal(response.status, expectedHttp, name);
+  const data = await response.json();
+  assertResult(data, input);
+  console.log(`${name}: HTTP ${response.status}, ${Math.round(performance.now() - start)} ms`);
+  return data;
+}
+
+function verifyFits(result, input) {
+  assert.equal(result.status, 'ready');
+  assert.deepEqual(result.concepts.map(({ id }) => id), ['courtyard', 'garden']);
+  const plot = [[input.parcel]];
+  for (const concept of result.concepts) {
+    const mass = concept.allowance;
+    const plate = [[concept.footprint]];
+    assert.equal(mass.region.length, 1, 'Example volume is connected');
+    assert.ok(difference(mass.region, plot) < tolerance, 'Envelope stays inside plot');
+    assert.ok(difference(plate, mass.region) < tolerance, 'Concept stays inside its envelope');
+    assert.ok(overlap(mass.region, concept.paving) < tolerance, 'Envelope misses paved access');
+    assert.ok(Math.abs(regionArea(mass.region) - mass.footprintArea) < tolerance);
+    assert.ok(Math.abs(concept.floorArea - ringArea(concept.footprint) * input.storeys) < tolerance);
+    assert.ok(Math.abs(mass.floorArea - mass.footprintArea * input.storeys) < tolerance);
+    assert.ok(mass.floorArea <= result.maxFloorArea + tolerance);
+    assert.ok(mass.floorArea <= result.profileFloorArea + tolerance);
+    assert.ok(mass.openArea >= Math.max(result.area * 0.3, mass.floorArea * 0.06, mass.footprintArea * 0.3) - tolerance);
+    assert.ok(regionArea(mass.planting) >= mass.openArea * 0.5 - tolerance);
+    assert.ok(overlap(mass.planting, [...mass.region, ...concept.paving]) < tolerance);
+    assert.ok(Math.abs(result.area - mass.footprintArea - mass.openArea) < tolerance);
+    assert.ok(concept.checks.some(({ id, status }) => id === 'survey' && status === 'review'));
+    assert.ok(concept.checks.every(({ status }) => status !== 'fail'));
+    const [x0, y0] = result.road.near[0];
+    const [nx, ny] = result.road.inward;
+    for (const [x, y] of mass.region.flat(2)) {
+      const depth = (x - x0) * nx + (y - y0) * ny;
+      assert.ok(depth >= result.frontSetback - tolerance);
+      assert.ok(mass.height <= 2 * (input.roadWidth + depth) + tolerance);
+    }
+    if (input.use === 'apartments') {
+      assert.equal(concept.parking.length, concept.units);
+      const lane = [[concept.accessLane]];
+      assert.ok(difference(lane, plot) < tolerance, 'Entire driveway fits, including the entrance');
+      const lengths = concept.accessLane.map(([x, y], i) => {
+        const [nextX, nextY] = concept.accessLane[(i + 1) % 4];
+        return Math.hypot(nextX - x, nextY - y);
+      });
+      assert.ok(lengths.filter((distance) => Math.abs(distance - 6) < tolerance).length >= 2);
+      assert.ok(concept.units < 15 || input.roadWidth >= 6);
+      assert.ok(difference(lane, concept.paving) < tolerance, 'Driveway is continuously paved');
+      assert.ok(concept.parking.every((bay) => Math.abs(ringArea(bay) - 12) < tolerance));
+    }
+  }
+  assert.ok(Math.abs(result.buildableArea - regionArea(result.envelope.flatMap(({ region }) => region))) < tolerance);
+}
+
+const normal = await scenario('Rectangle control and all volume budgets', rectangle, {}, verifyFits);
+await scenario('2,000 m² concave L', [[20, 0], [65, 0], [65, -55], [39, -55], [39, -30], [20, -30]], {}, verifyFits);
+await scenario('1,230 m² concave L', [[-23, 0], [23, 0], [23, -16], [3, -16], [3, -35], [-23, -35]], {}, verifyFits);
+await scenario('Original concave crash', notch, {}, verifyFits);
+await scenario('Shifted concave crash', notch.map(([x, y]) => [x, y === 6 ? 5 : y]), {}, verifyFits);
+await scenario('Former disconnected driveway', brokenDrive, {}, (result, input) => {
+  verifyFits(result, input);
+  const oldRoute = [[[[27, 0], [33, 0], [33, -50], [27, -50]]]];
+  assert.ok(difference(oldRoute, [[brokenDrive]]) > 11.9, 'The old lane crossed the 2 m gap');
+  for (const concept of result.concepts) assert.notDeepEqual([[concept.accessLane]], oldRoute);
+});
+
+await scenario('Blocked access with no continuous 6 m route', narrowNeck, {}, (result) => {
+  assert.equal(result.status, 'no-fit');
+  assert.deepEqual(result.concepts, []);
+  assert.deepEqual(result.envelope, []);
+});
+
+function verifyOutside(result) {
+  assert.equal(result.status, 'outside-zone');
+  for (const key of ['maxFloorArea', 'profileFloorArea', 'frontSetback', 'privateSetback', 'buildableArea', 'heightLimit']) {
+    assert.equal(result[key], null, key);
+  }
+  assert.deepEqual(result.concepts, []);
+  assert.deepEqual(result.envelope, []);
+}
+
+await scenario('Wholly outside Yo.7-10', [[300, 300], [340, 300], [340, 260], [300, 260]], {}, verifyOutside);
+await scenario('Crosses Yo.7-10 boundary', [[-350, 0], [42, 0], [42, -64], [-350, -64]], {}, verifyOutside);
+
+await scenario('Four-storey cap changes the 3D mass', rectangle, { storeys: 4 }, (result, input) => {
+  verifyFits(result, input);
+  assert.ok(result.buildableArea < normal.buildableArea);
+  assert.equal(result.envelope[0].height, 14.4);
+});
+await scenario('15+ bays on a 5.999 m approach', rectangle, { storeys: 4, roadWidth: 5.999 }, (result, input) => {
+  verifyFits(result, input);
+  assert.ok(result.concepts.every(({ units }) => units < 15));
+});
+await scenario('15+ bays allowed at 6.00 m', rectangle, { storeys: 4, roadWidth: 6 }, (result, input) => {
+  verifyFits(result, input);
+  assert.ok(result.concepts.every(({ units }) => units >= 15));
+});
+await scenario('Width-dependent setback', rectangle, { roadWidth: 8 }, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.frontSetback, 2);
+});
+await scenario('Reversed ring at the same frontage', [rectangle[1], rectangle[0], rectangle[3], rectangle[2]], {}, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.area, normal.area);
+  assert.ok(Math.abs(result.buildableArea - normal.buildableArea) < tolerance);
+});
+await scenario('Unsupported house height', rectangle, { use: 'house', storeys: 2, floorHeight: 4.5 }, (result) => {
+  assert.equal(result.status, 'outside-profile');
+  assert.equal(result.concepts.length, 0);
+  assert.equal(result.envelope.length, 0);
+});
+await scenario('65-corner plot is accepted', Array.from({ length: 65 }, (_, i) => {
+  const angle = i * Math.PI * 2 / 65;
+  return [30 * Math.cos(angle), 30 * Math.sin(angle) - 34];
+}), {}, (result) => assert.notEqual(result.status, 'outside-zone'));
+await scenario('Crossing edges', [[-20, 0], [20, -32], [-20, -32], [20, 0]], {}, (result) => assert.ok(result.error), 422);
+await scenario('Out-of-range width', rectangle, { roadWidth: 41 }, (result) => assert.ok(result.error), 422);

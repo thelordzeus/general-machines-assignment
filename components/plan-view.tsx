@@ -1,7 +1,7 @@
 'use client';
 
-import { useRef } from 'react';
-import type { PointerEvent } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, PointerEvent } from 'react';
 import type { Concept, Evaluation, Point, Region, Ring, Scenario, SiteContext } from '@/lib/types';
 
 function path(ring: Ring) {
@@ -12,6 +12,18 @@ function regionPath(region: Region) {
   return region.flatMap((polygon) => polygon.map(path)).join(' ');
 }
 
+const MapContext = memo(function MapContext({ context }: { context: SiteContext }) {
+  return <g fillRule="evenodd" aria-hidden="true">
+    <path d={regionPath(context.water)} fill="#2b5054" />
+    <path d={regionPath(context.roadAreas)} fill="#354543" stroke="#54605b" strokeWidth=".15" />
+    {context.roadLines.map((line, i) => <polyline key={i} points={line.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#79847c" opacity=".5" strokeWidth=".25" strokeDasharray="1.8 1.5" />)}
+    {context.buildings.filter((building) => !building.subject).map((building) => (
+      <path key={building.id} d={regionPath(building.shape)} fill={building.height === null ? 'none' : '#4a5b55'} stroke="#77837b" strokeWidth=".18" />
+    ))}
+    <path d={regionPath(context.zone)} fill="none" stroke="#78b9af" strokeWidth=".3" strokeDasharray="2 2" />
+  </g>;
+});
+
 interface Props {
   context: SiteContext;
   scenario: Scenario;
@@ -21,80 +33,179 @@ interface Props {
   showContext: boolean;
   selectedVertex: number;
   zoom: number;
+  center: Point;
+  frame: Point;
+  draft: Ring | null;
+  onPan: (point: Point) => void;
   onSelectVertex: (index: number) => void;
   onMoveVertex: (index: number, point: Point) => void;
+  onDrawPoint: (point: Point) => void;
 }
 
+type Gesture =
+  | { id: number; corner: number; start: Point; offset: Point }
+  | { id: number; corner: null; start: Point; center: Point; moved: boolean };
+
+const directions: Record<string, Point> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
+};
+
 export function PlanView({
-  context, scenario, evaluation, concept, showEnvelope, showContext, selectedVertex,
-  zoom, onSelectVertex, onMoveVertex,
+  context, scenario, evaluation, concept, showEnvelope, showContext, selectedVertex, zoom,
+  center, frame, draft, onPan, onSelectVertex, onMoveVertex, onDrawPoint,
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
-  const drag = useRef<{ index: number; pointerId: number } | null>(null);
+  const gesture = useRef<Gesture | null>(null);
+  const [size, setSize] = useState<Point>([650, 410]);
+  const ratio = size[0] / size[1];
+  const width = Math.max(frame[0], frame[1] * ratio) / zoom;
+  const height = width / ratio;
+  const metresPerPixel = width / size[0];
+  const hitRadius = 22 * metresPerPixel;
+  const allowance = showEnvelope ? concept?.allowance : null;
   const [ax, ay] = scenario.parcel[scenario.frontage];
   const [bx, by] = scenario.parcel[(scenario.frontage + 1) % scenario.parcel.length];
-  const width = 205 / zoom;
-  const height = 129 / zoom;
 
-  function move(event: PointerEvent<SVGSVGElement>) {
-    if (drag.current?.pointerId !== event.pointerId || !svg.current) return;
-    const matrix = svg.current.getScreenCTM();
-    if (!matrix) return;
+  useLayoutEffect(() => {
+    const node = svg.current;
+    if (!node) return;
+    const initial = node.getBoundingClientRect();
+    setSize([Math.max(1, initial.width), Math.max(1, initial.height)]);
+    const observer = new ResizeObserver(([entry]) => {
+      const width = Math.max(1, entry.contentRect.width);
+      const height = Math.max(1, entry.contentRect.height);
+      setSize((previous) => previous[0] === width && previous[1] === height ? previous : [width, height]);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  function plotPoint(event: PointerEvent<SVGSVGElement>): Point | null {
+    const matrix = svg.current?.getScreenCTM();
+    if (!matrix) return null;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-    onMoveVertex(drag.current.index, [Math.round(point.x * 100) / 100, -Math.round(point.y * 100) / 100]);
+    return [point.x, -point.y];
   }
 
-  return (
-    <svg ref={svg} className="plan-svg" viewBox={`${-width / 2 - 3} ${30 - height / 2} ${width} ${height}`}
-      aria-label="Editable site plan in metres" onPointerMove={move}
-      onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
-      <defs>
-        <pattern id="metre-grid" patternUnits="userSpaceOnUse" width="10" height="10">
-          <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#344742" strokeWidth="0.22" />
-        </pattern>
-        <pattern id="landscape-grid" patternUnits="userSpaceOnUse" width="2.5" height="2.5">
-          <circle cx="1.25" cy="1.25" r=".15" fill="#71c3a0" opacity=".52" />
-        </pattern>
-      </defs>
-      <rect x="-500" y="-500" width="1000" height="1000" fill="url(#metre-grid)" />
-      {showContext && <g fillRule="evenodd">
-        <path d={regionPath(context.water)} fill="#2b5054" />
-        <path d={regionPath(context.roadAreas)} fill="#354543" stroke="#54605b" strokeWidth=".15" />
-        {context.roadLines.map((line, i) => <polyline key={i} points={line.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#79847c" opacity=".5" strokeWidth=".25" strokeDasharray="1.8 1.5" />)}
-        {context.buildings.filter((building) => !building.subject).map((building) => (
-          <path key={building.id} d={regionPath(building.shape)} fill={building.height === null ? 'none' : '#4a5b55'} stroke="#77837b" strokeWidth=".18" />
-        ))}
-      </g>}
-      <path d={path(scenario.parcel)} fill="#233c35" fillOpacity=".86" stroke="#e5e9db" strokeWidth=".48" strokeLinejoin="round" />
-      {concept && <g fillRule="evenodd">
-        <path d={regionPath(concept.planting)} fill="url(#landscape-grid)" />
+  function start(event: PointerEvent<SVGSVGElement>) {
+    if (!event.isPrimary || event.button !== 0) return;
+    const point = plotPoint(event);
+    if (!point) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const start: Point = [event.clientX, event.clientY];
+    if (!draft) {
+      let corner = -1;
+      let distance = hitRadius;
+      scenario.parcel.forEach(([x, y], index) => {
+        const next = Math.hypot(point[0] - x, point[1] - y);
+        if (next < distance) {
+          corner = index;
+          distance = next;
+        }
+      });
+      if (corner >= 0) {
+        onSelectVertex(corner);
+        const [x, y] = scenario.parcel[corner];
+        gesture.current = { id: event.pointerId, corner, start, offset: [x - point[0], y - point[1]] };
+        return;
+      }
+    }
+    gesture.current = { id: event.pointerId, corner: null, start, center, moved: false };
+  }
+
+  function move(event: PointerEvent<SVGSVGElement>) {
+    const active = gesture.current;
+    if (!active || active.id !== event.pointerId) return;
+    if (active.corner !== null) {
+      const point = plotPoint(event);
+      if (point) onMoveVertex(active.corner, [point[0] + active.offset[0], point[1] + active.offset[1]]);
+      return;
+    }
+    const dx = event.clientX - active.start[0];
+    const dy = event.clientY - active.start[1];
+    if (active.moved || Math.hypot(dx, dy) > 5) {
+      active.moved = true;
+      onPan([active.center[0] - dx * metresPerPixel, active.center[1] + dy * metresPerPixel]);
+    }
+  }
+
+  function finish(event: PointerEvent<SVGSVGElement>) {
+    const active = gesture.current;
+    if (!active || active.id !== event.pointerId) return;
+    gesture.current = null;
+    if (draft && active.corner === null && !active.moved) {
+      const point = plotPoint(event);
+      if (point) onDrawPoint(point);
+    }
+  }
+
+  function mapKeys(event: KeyboardEvent<SVGSVGElement>) {
+    if (event.currentTarget !== event.target) return;
+    const direction = directions[event.key];
+    if (direction) {
+      event.preventDefault();
+      const step = 28 * metresPerPixel;
+      onPan([center[0] + step * direction[0], center[1] + step * direction[1]]);
+    } else if (draft && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      onDrawPoint(center);
+    }
+  }
+
+  function reveal(index: number) {
+    onSelectVertex(index);
+    const [x, y] = scenario.parcel[index];
+    if (Math.abs(x - center[0]) > width / 2 - hitRadius || Math.abs(y - center[1]) > height / 2 - hitRadius) onPan([x, y]);
+  }
+
+  return <svg ref={svg} className="plan-svg" viewBox={`${center[0] - width / 2} ${-center[1] - height / 2} ${width} ${height}`}
+    aria-label={draft ? 'Draw a plot on the map' : 'Editable site plan in metres'} aria-describedby="plan-instructions" role="group" tabIndex={0}
+    onKeyDown={mapKeys} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
+    onPointerCancel={() => { gesture.current = null; }} onLostPointerCapture={() => { gesture.current = null; }}>
+    <defs>
+      <pattern id="metre-grid" patternUnits="userSpaceOnUse" width="10" height="10">
+        <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#344742" strokeWidth=".22" />
+      </pattern>
+      <pattern id="landscape-grid" patternUnits="userSpaceOnUse" width="2.5" height="2.5">
+        <circle cx="1.25" cy="1.25" r=".18" fill="#91d6a1" opacity=".76" />
+      </pattern>
+    </defs>
+    <rect x={center[0] - width} y={-center[1] - height} width={2 * width} height={2 * height} fill="url(#metre-grid)" aria-hidden="true" />
+    {showContext && <MapContext context={context} />}
+    {draft ? <g aria-hidden="true">
+      <polyline points={draft.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#e6f3ec" strokeWidth=".55" />
+      {draft.length >= 2 && <line x1={draft[0][0]} y1={-draft[0][1]} x2={draft[1][0]} y2={-draft[1][1]} stroke="#ffc985" strokeWidth=".7" />}
+      {draft.map(([x, y], index) => <circle key={index} cx={x} cy={-y} r={4 * metresPerPixel} fill="#e6f3ec" />)}
+      <path d={`M ${center[0] - 1.5} ${-center[1]} h 3 M ${center[0]} ${-center[1] - 1.5} v 3`}
+        stroke="#ffc985" fill="none" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+    </g> : <>
+      <path d={path(scenario.parcel)} fill="#233c35" fillOpacity=".86" stroke="#e5e9db" strokeWidth=".48" strokeLinejoin="round" aria-hidden="true" />
+      {concept && <g fillRule="evenodd" aria-hidden="true">
+        <path d={regionPath(allowance?.planting ?? concept.planting)} fill="url(#landscape-grid)" />
         <path d={regionPath(concept.paving)} fill="#52625a" />
         {concept.parking.map((bay, i) => <path key={i} d={path(bay)} fill="none" stroke="#a8b7a8" strokeWidth=".17" />)}
       </g>}
-      {showEnvelope && evaluation?.envelope.map((band, i) => <path key={i} d={regionPath(band.region)} fill="none" fillRule="evenodd"
-        stroke="#74cfd2" strokeWidth=".3" strokeDasharray="2 1.2" />)}
-      {concept && <path d={path(concept.footprint)} fill="#a3e6bb" stroke="#e3fff0" strokeWidth=".45" />}
+      {allowance && <g fillRule="evenodd" aria-hidden="true">
+        <path d={regionPath(evaluation?.setbackRegion ?? [])} fill="none" stroke="#8ca5a3" strokeWidth=".24" strokeDasharray="1.4 1.3" />
+        <path d={regionPath(allowance.region)} fill="#74cfd233" stroke="#74cfd2" strokeWidth=".42" />
+      </g>}
+      {concept && <path d={path(concept.footprint)} fill="#a3e6bb" stroke="#e3fff0" strokeWidth=".45" aria-hidden="true" />}
       {evaluation && <line x1={evaluation.road.far[0][0]} y1={-evaluation.road.far[0][1]} x2={evaluation.road.far[1][0]} y2={-evaluation.road.far[1][1]}
-        stroke="#efc17e" strokeWidth=".35" strokeDasharray="2 1" />}
-      <line x1={ax} y1={-ay} x2={bx} y2={-by} stroke="#efc17e" strokeWidth=".65" />
+        stroke="#efc17e" strokeWidth=".35" strokeDasharray="2 1" aria-hidden="true" />}
+      <line x1={ax} y1={-ay} x2={bx} y2={-by} stroke="#efc17e" strokeWidth=".65" aria-hidden="true" />
       {scenario.parcel.map(([x, y], index) => <g key={index}>
-        <circle cx={x} cy={-y} r={selectedVertex === index ? 1.25 : 0.85} fill={selectedVertex === index ? '#f3bc71' : '#e5f6e7'} stroke="#20312b" strokeWidth=".35" />
-        <circle cx={x} cy={-y} r="2.6" fill="transparent" className="plan-handle" tabIndex={0} role="button"
-          aria-label={`Plot corner ${index + 1}`} aria-pressed={index === selectedVertex}
-          onFocus={() => onSelectVertex(index)} onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') onSelectVertex(index);
-            const delta: Record<string, Point> = { ArrowLeft: [-.5, 0], ArrowRight: [.5, 0], ArrowUp: [0, .5], ArrowDown: [0, -.5] };
-            if (delta[event.key]) {
-              event.preventDefault();
-              onMoveVertex(index, [x + delta[event.key][0], y + delta[event.key][1]]);
-            }
-          }} onPointerDown={(event) => {
+        <circle cx={x} cy={-y} r={(selectedVertex === index ? 5 : 3) * metresPerPixel} fill={selectedVertex === index ? '#f3bc71' : '#e5f6e7'}
+          stroke="#20312b" strokeWidth="1.2" vectorEffect="non-scaling-stroke" aria-hidden="true" />
+        <circle cx={x} cy={-y} r={hitRadius} fill="transparent" className="plan-handle" tabIndex={0} role="button"
+          aria-label={`Plot corner ${index + 1}`} aria-pressed={index === selectedVertex} onFocus={() => reveal(index)}
+          onKeyDown={(event) => {
+            const direction = directions[event.key];
+            if (!direction && event.key !== 'Enter' && event.key !== ' ') return;
             event.preventDefault();
-            svg.current?.setPointerCapture(event.pointerId);
-            drag.current = { index, pointerId: event.pointerId };
-            onSelectVertex(index);
+            if (direction) onMoveVertex(index, [x + direction[0] * 0.5, y + direction[1] * 0.5]);
+            else onSelectVertex(index);
           }} />
       </g>)}
-    </svg>
-  );
+    </>}
+  </svg>;
 }

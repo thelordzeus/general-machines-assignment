@@ -1,14 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   ArrowUp, ArrowUpRight, Box, Check, ChevronDown, CircleAlert, Clock3,
-  FileText, Layers3, Map, MapPin, Maximize, Minus, Plus, RotateCcw,
-  SlidersHorizontal, X,
+  FileText, Layers3, Map, MapPin, Maximize, Minus, PencilLine, Plus, RotateCcw,
+  SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
+import { bounds, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { initialScenario, site, sources } from '@/lib/site';
-import type { BuildingUse, Check as RuleCheck, Concept, Evaluation, Point, Scenario, SiteContext } from '@/lib/types';
+import type { BuildingUse, Check as RuleCheck, Concept, Evaluation, Point, Ring, Scenario, SiteContext } from '@/lib/types';
 import { PlanView } from './plan-view';
 
 const Scene3D = dynamic(() => import('./scene-3d').then((module) => module.Scene3D), {
@@ -18,21 +19,39 @@ const Scene3D = dynamic(() => import('./scene-3d').then((module) => module.Scene
 
 const format = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const fixed = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const scenarioWidth = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
 function NumberField({ id, value, min, max, step, unit, onChange }: {
   id: string; value: number; min: number; max: number; step: number; unit?: string; onChange: (value: number) => void;
 }) {
-  const [temporary, setTemporary] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [attempted, setAttempted] = useState(false);
+  const numeric = draft === null || draft === '' ? NaN : Number(draft);
+  const valid = Number.isFinite(numeric) && numeric >= min && numeric <= max;
+  const invalid = draft !== null && !valid && (attempted || draft !== '');
 
-  return <div className="number-field">
-    <input id={id} type="number" min={min} max={max} step={step} value={temporary ?? value}
-      onBlur={() => setTemporary(null)} onChange={(event) => {
-        const next = event.currentTarget.value;
-        setTemporary(next);
-        const numeric = event.currentTarget.valueAsNumber;
-        if (Number.isFinite(numeric) && numeric >= min && numeric <= max) onChange(numeric);
-      }} />
-    {unit && <span aria-hidden="true">{unit}</span>}
+  function apply() {
+    if (draft === null) return;
+    if (!valid) {
+      setAttempted(true);
+      return;
+    }
+    onChange(numeric);
+    setDraft(null);
+    setAttempted(false);
+  }
+
+  return <div>
+    <div className="number-field">
+      <input id={id} type="number" inputMode="decimal" min={min} max={max} step={step} value={draft ?? value}
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? `${id}-error` : undefined}
+        onBlur={apply} onChange={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => {
+          if (event.key === 'Enter') { event.preventDefault(); apply(); }
+          if (event.key === 'Escape') { setDraft(null); setAttempted(false); }
+        }} />
+      {unit && <span aria-hidden="true">{unit}</span>}
+    </div>
+    {invalid && <p className="field-error" id={`${id}-error`} role="alert">Enter {min}–{max} {unit}. Still using {value} {unit}.</p>}
   </div>;
 }
 
@@ -79,7 +98,13 @@ const sourceCards = [
   { name: 'Bangkok map layers', description: 'BMA 2025 footprints, roads and water. Existing heights come from recorded values.', url: sources.basemap, detail: { name: 'Yo.7-10 polygon', url: sources.zoneGeometry } },
 ] as const;
 
+const filedCenter: Point = [-3, -30];
+const filedFrame: Point = [205, 130];
+const bounded = (value: number) => Math.min(maxCoordinate, Math.max(-maxCoordinate, value));
+const snapPoint = ([x, y]: Point): Point => [Math.round(bounded(x) * 100) / 100, Math.round(bounded(y) * 100) / 100];
+
 export function Studio({ context, initialEvaluation }: { context: SiteContext; initialEvaluation: Evaluation }) {
+  const viewer = useRef<HTMLElement>(null);
   const [scenario, setScenario] = useState<Scenario>(initialScenario);
   const [result, setResult] = useState<{ scenario: Scenario; data?: Evaluation; error?: string }>({ scenario: initialScenario, data: initialEvaluation });
   const [view, setView] = useState<'3d' | 'plan'>('3d');
@@ -88,8 +113,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [showEnvelope, setShowEnvelope] = useState(true);
   const [showContext, setShowContext] = useState(true);
   const [vertex, setVertex] = useState(0);
-  const [zoom, setZoom] = useState(1);
+  const [planCenter, setPlanCenter] = useState<Point>(filedCenter);
+  const [cameraCenter, setCameraCenter] = useState<Point>(filedCenter);
+  const [frame, setFrame] = useState<Point>(filedFrame);
+  const [planZoom, setPlanZoom] = useState(1);
+  const [cameraZoom, setCameraZoom] = useState(1);
   const [cameraReset, setCameraReset] = useState(0);
+  const [inputReset, setInputReset] = useState(0);
+  const [draft, setDraft] = useState<Ring | null>(null);
+  const [draftError, setDraftError] = useState('');
 
   const unavailable = useCallback(() => { setView('plan'); setWebglError(true); }, []);
 
@@ -114,9 +146,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   }, [scenario]);
 
   const current = scenario === initialScenario ? { scenario, data: initialEvaluation } : result.scenario === scenario ? result : null;
-  const evaluation = current?.data ?? null;
-  const concept = evaluation?.concepts.find(({ id }) => id === active) ?? null;
-  const modeled = evaluation?.mode !== 'filed';
+  const evaluation = draft ? null : current?.data ?? null;
+  const concept = evaluation?.concepts.find(({ id }) => id === active) ?? evaluation?.concepts[0] ?? null;
+  const allowance = concept?.allowance;
+  const filedOutline = scenario.parcel === initialScenario.parcel;
+  const filedRoad = filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
+  const zoneApplies = evaluation && evaluation.status !== 'outside-zone';
+  const pending = !draft && !current;
+  const problem = draftError || (!draft && current?.error) || evaluation?.message;
+  const noFit = evaluation && evaluation.status !== 'ready';
 
   function change<K extends keyof Scenario>(key: K, value: Scenario[K]) {
     setScenario((previous) => Object.is(previous[key], value) ? previous : { ...previous, [key]: value });
@@ -128,7 +166,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
   function moveVertex(index: number, point: Point) {
     setScenario((previous) => {
-      const parcel = previous.parcel.map((oldPoint, i) => i === index ? point : oldPoint);
+      const parcel = previous.parcel.map((oldPoint, i) => i === index ? snapPoint(point) : oldPoint);
       return { ...previous, parcel };
     });
   }
@@ -152,8 +190,57 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     setVertex(Math.min(vertex, parcel.length - 1));
   }
 
-  function fit() { setZoom(1); setCameraReset((reset) => reset + 1); }
-  function reset() { setScenario(initialScenario); setVertex(0); fit(); }
+  function pan([x, y]: Point) { setPlanCenter([bounded(x), bounded(y)]); }
+
+  function fit(parcel: Ring = scenario.parcel) {
+    const { left, right, bottom, top } = bounds(parcel);
+    const onFile = parcel === initialScenario.parcel;
+    const center: Point = onFile ? filedCenter : [(left + right) / 2, (bottom + top) / 2];
+    setPlanCenter(center);
+    setCameraCenter(center);
+    setFrame(onFile ? filedFrame : [Math.max(150, (right - left) * 1.5), Math.max(116, (top - bottom) * 1.5)]);
+    setPlanZoom(1);
+    setCameraZoom(1);
+    setCameraReset((reset) => reset + 1);
+  }
+
+  function changeZoom(factor: number) {
+    const previous = view === 'plan' ? planZoom : cameraZoom;
+    const zoom = Math.min(2.75, Math.max(0.5, previous * factor));
+    if (view === '3d') { setCameraZoom(zoom); return; }
+    if (!draft && zoom > previous) {
+      const [x, y] = scenario.parcel[vertex];
+      const ratio = previous / zoom;
+      setPlanCenter(([cx, cy]) => [x + (cx - x) * ratio, y + (cy - y) * ratio]);
+    }
+    setPlanZoom(zoom);
+  }
+
+  function drawPoint(point: Point) {
+    setDraft((previous) => previous && previous.length < maxParcelCorners ? [...previous, snapPoint(point)] : previous);
+    setDraftError('');
+  }
+
+  function finishDraft() {
+    if (!draft || !isSimpleParcel(draft)) {
+      setDraftError('Use distinct corners, no crossing edges and at least 25 m².');
+      return;
+    }
+    setScenario((previous) => ({ ...previous, parcel: draft, frontage: 0 }));
+    setDraft(null);
+    setDraftError('');
+    setVertex(0);
+    fit(draft);
+  }
+
+  function reset() {
+    setScenario(initialScenario);
+    setDraft(null);
+    setDraftError('');
+    setVertex(0);
+    setInputReset((previous) => previous + 1);
+    fit(initialScenario.parcel);
+  }
 
   return <>
     <header className="app-header">
@@ -168,45 +255,71 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         <div>
           <div className="location"><MapPin /> Wang Thonglang, Bangkok</div>
           <h1 id="project-name">Soi Lat Phrao 62</h1>
-          <div className="project-tags"><span className="pill zone-pill">Yo.7-10</span><span>Deed 3128</span><span className="tag-separator" /> <span>The Excel Ladprao–Sutthisan</span></div>
+          <div className="project-tags"><span className={`pill ${evaluation?.status === 'outside-zone' ? 'pill-fail' : 'zone-pill'}`}>{evaluation?.status === 'outside-zone' ? 'Outside Yo.7-10' : 'Yo.7-10'}</span><span>{filedOutline ? 'Deed 3128' : 'Reference deed 3128'}</span><span className="tag-separator" /> <span>The Excel Ladprao–Sutthisan</span></div>
         </div>
         <dl className="site-metrics">
           <div><dt>Plot area</dt><dd>{evaluation ? format.format(evaluation.area) : '—'} <span>m²</span></dd></div>
-          <div><dt>Public right-of-way</dt><dd>{fixed.format(scenario.roadWidth)} <span>m</span></dd></div>
-          <div><dt>Base FAR</dt><dd>5 <span>: 1</span></dd></div>
-          <div><dt>Open-space ratio</dt><dd>6<span>% of GFA</span></dd></div>
+          <div><dt>Confirmed public ROW</dt><dd>{fixed.format(site.frontageWidth)} <span>m</span></dd></div>
+          <div><dt>Base FAR</dt><dd>{zoneApplies ? <>5 <span>: 1</span></> : '—'}</dd></div>
+          <div><dt>Open-space ratio</dt><dd>{zoneApplies ? <>6<span>% of GFA</span></> : '—'}</dd></div>
         </dl>
       </section>
 
       <div className="workspace">
-        <section className="card viewer" aria-labelledby="viewer-title">
+        <section className="card viewer" aria-labelledby="viewer-title" tabIndex={-1} ref={viewer}>
           <header className="panel-heading viewer-heading">
             <div className="panel-title"><Box /><h2 id="viewer-title">Site model</h2></div>
             <div className="segmented" role="group" aria-label="Site view">
-              <button disabled={webglError} onClick={() => setView('3d')} aria-pressed={view === '3d'}><Box /> 3D view</button>
+              <button disabled={webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'}><Box /> 3D view</button>
               <button onClick={() => setView('plan')} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
             </div>
           </header>
 
+          <div className={`viewer-status ${problem || noFit ? 'viewer-warning' : ''}`}>
+            <div className="viewer-status-copy" role={(!draft && current?.error) || draftError ? 'alert' : 'status'}>
+              <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : current?.error ? 'Outline needs attention'
+                : evaluation?.status === 'outside-zone' ? 'Outside the supported zone' : noFit ? 'No fitting model' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
+              {problem && <p>{problem}</p>}
+              {draft && !problem && <p>Tap the map to add corners. Your first edge is the frontage.</p>}
+            </div>
+            {draft ? <div className="draw-actions">
+              <button className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
+              <button className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
+              <button className="button" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
+            </div> : <button className="button draw-plot" onClick={() => { setView('plan'); setDraft([]); setDraftError(''); }}><PencilLine /> Draw plot</button>}
+          </div>
+
           <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
             {view === '3d' ? <Scene3D context={context} scenario={scenario} evaluation={evaluation} concept={concept}
-              showEnvelope={showEnvelope} showContext={showContext} cameraReset={cameraReset} zoom={zoom} onUnavailable={unavailable} /> :
+              showEnvelope={showEnvelope} showContext={showContext} center={cameraCenter} frame={frame} cameraReset={cameraReset} zoom={cameraZoom} onUnavailable={unavailable} /> :
               <PlanView context={context} scenario={scenario} evaluation={evaluation} concept={concept} showEnvelope={showEnvelope} showContext={showContext}
-                selectedVertex={vertex} zoom={zoom} onSelectVertex={setVertex} onMoveVertex={moveVertex} />}
-            <div className="scene-label"><span className="scene-label-dot" />{concept?.name ?? 'Plot boundary'}</div>
+                selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={frame} draft={draft} onPan={pan}
+                onSelectVertex={setVertex} onMoveVertex={moveVertex} onDrawPoint={drawPoint} />}
+            <div className={`scene-label ${concept ? 'fitting' : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : 'Plot boundary')}</div>
             {view === 'plan' && <div className="north-mark" aria-label="North up"><span>N</span><ArrowUp /></div>}
-            <div className="view-actions" aria-label="Map zoom controls">
-              <button aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(2.75, value * 1.18))}><Plus /></button>
-              <button aria-label="Zoom out" onClick={() => setZoom((value) => Math.max(0.5, value / 1.18))}><Minus /></button>
-              <button aria-label="Reset view" onClick={fit}><Maximize /></button>
+            <div className="view-actions" role="group" aria-label="Viewer zoom controls">
+              <button aria-label="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
+              <button aria-label="Zoom out" onClick={() => changeZoom(1 / 1.18)}><Minus /></button>
+              <button aria-label="Reset view" onClick={() => fit(draft && draft.length ? draft : scenario.parcel)}><Maximize /></button>
             </div>
-            <div className="scene-guide">{view === '3d' ? 'Drag to orbit · Scroll to zoom' : 'Drag a corner to edit the plot'}</div>
+            {view === '3d' ? <p className="scene-guide" id="orbit-instructions">Drag or use arrow keys to orbit</p> :
+              <p className="scene-guide" id="plan-instructions">{draft ? 'Drag to pan · Enter adds at crosshair' : 'Drag a corner to edit · Drag the map to pan'}</p>}
           </div>
 
           <footer className="viewer-footer">
-            <div className="legend"><span><i className="key key-mass" /> Concept</span><label><input type="checkbox" checked={showEnvelope} onChange={(event) => setShowEnvelope(event.target.checked)} /><i className="key key-envelope" /> Envelope</label><label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label></div>
-            <span className="viewer-provenance">{!current ? 'Calculating…' : webglError ? 'Plan view active' : evaluation?.mode === 'scenario' ? 'Scenario geometry' : 'Plan-derived boundary'}</span>
+            <div className="legend">{concept && <span><i className="key key-mass" /> Concept</span>}<label><input type="checkbox" checked={showEnvelope} onChange={(event) => setShowEnvelope(event.target.checked)} /><i className="key key-envelope" /> Allowed volume</label><label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label></div>
+            <span className="viewer-provenance">{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span>
           </footer>
+          {allowance && evaluation?.maxFloorArea != null && showEnvelope && <section className="allowance-summary" aria-label="Allowed volume at the selected height">
+            <div className="allowance-heading"><h3>Example allowed volume</h3><p>{format.format(allowance.height)} m high · {allowance.limitingRule} governs footprint</p></div>
+            <dl>
+              <div><dt>Floor plate</dt><dd>{fixed.format(allowance.footprintArea)} m²</dd></div>
+              <div><dt>Gross floor area</dt><dd>{fixed.format(allowance.floorArea)} m²</dd></div>
+              <div><dt>Open ground</dt><dd>{format.format(allowance.openArea)} m²</dd></div>
+              <div><dt>Planting reserve</dt><dd>{format.format(allowance.minimumPlantedArea)} m²</dd></div>
+            </dl>
+            <p className="allowance-note">Open ground minimum {format.format(allowance.minimumOpenArea)} m². FAR cap {format.format(evaluation.maxFloorArea)} m². The thin outline shows the setback and height limits.</p>
+          </section>}
         </section>
 
         <aside className="card settings" aria-labelledby="settings-title">
@@ -221,7 +334,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
               <div className="field"><label htmlFor="storeys">Storeys</label><div className="select-field"><select id="storeys" value={scenario.storeys} onChange={(event) => change('storeys', Number(event.target.value))}>
                 {(scenario.use === 'house' ? [1, 2] : [1, 2, 3, 4]).map((value) => <option key={value} value={value}>{value}</option>)}
               </select><ChevronDown /></div></div>
-              <div className="field"><label htmlFor="floor-height">Floor-to-floor</label><NumberField id="floor-height" unit="m" value={scenario.floorHeight} min={2.6} max={4.5} step={0.1} onChange={(value) => change('floorHeight', value)} /></div>
+              <div className="field"><label htmlFor="floor-height">Floor-to-floor</label><NumberField key={inputReset} id="floor-height" unit="m" value={scenario.floorHeight} min={2.6} max={4.5} step={0.1} onChange={(value) => change('floorHeight', value)} /></div>
             </div>
 
             <div className="field scale-field"><div className="range-label"><label htmlFor="footprint-scale">Footprint scale</label><output htmlFor="footprint-scale">{Math.round(scenario.scale * 100)}%</output></div>
@@ -229,28 +342,31 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             </div>
 
             <div className="field-row"><div className="field"><label htmlFor="frontage">Frontage edge</label><div className="select-field"><select id="frontage" value={scenario.frontage} onChange={(event) => change('frontage', Number(event.target.value))}>
-              {scenario.parcel.map((_, i) => <option key={i} value={i}>{i === 0 ? 'North · Soi 62' : `Edge ${i + 1} · scenario`}</option>)}
-            </select><ChevronDown /></div></div><div className="field"><label htmlFor="road-width">Road width</label><NumberField id="road-width" unit="m" value={scenario.roadWidth} min={2} max={40} step={0.25} onChange={(value) => change('roadWidth', value)} /></div></div>
+              {scenario.parcel.map((_, i) => <option key={i} value={i}>{i === 0 && filedOutline ? 'North · Soi 62' : `Edge ${i + 1} · scenario`}</option>)}
+            </select><ChevronDown /></div></div><div className="field"><label htmlFor="road-width">Road width</label><NumberField key={inputReset} id="road-width" unit="m" value={scenario.roadWidth} min={2} max={40} step={0.25} onChange={(value) => change('roadWidth', value)} />
+              <p className="field-hint">{filedRoad ? 'Confirmed frontage' : `Scenario width · ${scenarioWidth.format(scenario.roadWidth)} m`}</p></div></div>
 
-            <div className="setback-summary"><div><span>Front setback</span><strong>{evaluation ? `${format.format(evaluation.frontSetback)} m` : '—'}</strong></div><div><span>Private edges</span><strong>{evaluation ? `${format.format(evaluation.privateSetback)} m` : '—'}</strong></div></div>
+            <div className="setback-summary"><div><span>Front setback</span><strong>{evaluation?.frontSetback != null ? `${format.format(evaluation.frontSetback)} m` : '—'}</strong></div><div><span>Private edges</span><strong>{evaluation?.privateSetback != null ? `${format.format(evaluation.privateSetback)} m` : '—'}</strong></div></div>
 
-            {view === 'plan' && <div className="vertex-actions">
+            {view === 'plan' && !draft && <div className="vertex-actions">
               <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
-              <button className="icon-button" onClick={insertVertex} disabled={scenario.parcel.length >= 32} aria-label="Insert a plot corner"><Plus /></button>
+              <button className="icon-button" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
               <button className="icon-button" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
             </div>}
           </div>
 
-          <div className="source-note"><CircleAlert /><div><strong>{modeled && evaluation ? 'Edited scenario' : 'Survey verification pending'}</strong><p>{modeled && evaluation ? 'Edited inputs are evaluated as a design scenario.' : 'The district confirms 6.00 m at the frontage. Exact plot corners and legal road edges still need survey control.'}</p></div></div>
+          <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed frontage. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
         </aside>
       </div>
 
-      {current?.error && <p className="error-message" role="alert"><CircleAlert />{current.error}</p>}
-
-      <section className="concept-section" aria-labelledby="concepts-title" aria-busy={!current}>
-        <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Two redevelopment options on the same parcel. Each checklist uses your current inputs.</p></div><span className="pill study-pill">Massing study</span></div>
-        {evaluation ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={active === item.id} onSelect={() => setActive(item.id)} />)}</div>
-          : <div className="card concept-placeholder" aria-live="polite">{current?.error ? 'Update the plot or inputs to evaluate both concepts.' : 'Updating both concepts…'}</div>}
+      <section className="concept-section" aria-labelledby="concepts-title" aria-busy={pending}>
+        <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
+        {evaluation?.concepts.length ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={concept?.id === item.id} onSelect={() => {
+          setActive(item.id);
+          viewer.current?.focus({ preventScroll: true });
+          viewer.current?.scrollIntoView({ block: 'start' });
+        }} />)}</div>
+          : <div className="card concept-placeholder">{draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating both concepts…' : 'No fitting concepts to show.'}</div>}
       </section>
 
       <section id="sources" className="sources-section" aria-labelledby="sources-title">

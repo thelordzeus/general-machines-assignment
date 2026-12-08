@@ -15,5 +15,10 @@ export async function POST(request: Request) {
     return Response.json({ error: scenario.error.issues[0].message }, { status: 422 });
   }
 
-  return Response.json(evaluate(scenario.data));
+  try {
+    return Response.json(evaluate(scenario.data));
+  } catch (error) {
+    console.error('Scenario evaluation failed', error);
+    return Response.json({ error: 'The geometry solver could not finish. The outline is still editable.' }, { status: 500 });
+  }
 }

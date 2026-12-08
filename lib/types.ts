@@ -39,7 +39,21 @@ export interface Concept {
   paving: Region;
   planting: Region;
   parking: Ring[];
+  accessLane: Ring | null;
   checks: Check[];
+  allowance: MassingAllowance;
+}
+
+export interface MassingAllowance {
+  region: Region;
+  planting: Region;
+  footprintArea: number;
+  floorArea: number;
+  height: number;
+  openArea: number;
+  minimumOpenArea: number;
+  minimumPlantedArea: number;
+  limitingRule: string;
 }
 
 export type EnvelopeBand =
@@ -47,13 +61,17 @@ export type EnvelopeBand =
   | { region: Region; roof: 'scope'; height: number };
 
 export interface Evaluation {
+  status: 'ready' | 'outside-zone' | 'outside-profile' | 'no-fit';
+  message?: string;
   area: number;
-  maxFloorArea: number;
+  maxFloorArea: number | null;
+  profileFloorArea: number | null;
   frontageLength: number;
-  frontSetback: number;
-  privateSetback: number;
-  buildableArea: number;
-  heightLimit: number;
+  frontSetback: number | null;
+  privateSetback: number | null;
+  buildableArea: number | null;
+  heightLimit: number | null;
+  setbackRegion: Region;
   mode: 'filed' | 'scenario';
   road: {
     near: [Point, Point];
@@ -61,7 +79,7 @@ export interface Evaluation {
     inward: Point;
   };
   envelope: EnvelopeBand[];
-  concepts: [Concept, Concept];
+  concepts: Concept[];
 }
 
 export interface ContextBuilding {
