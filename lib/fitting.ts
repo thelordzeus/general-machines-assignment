@@ -67,10 +67,26 @@ function rowStart(clear: DepthRange[], count: number) {
   return clear.find(([start, end]) => end - start + depthTolerance >= count * bayWidth)?.[0];
 }
 
+export function frontageOpening(street: Ring, left: number, right: number): Ring {
+  function depthAt(x: number) {
+    const index = street.findIndex(([position]) => position >= x);
+    if (index <= 0) return street[index === 0 ? 0 : street.length - 1][1];
+    const [ax, ay] = street[index - 1];
+    const [bx, by] = street[index];
+    return ay + (by - ay) * (x - ax) / (bx - ax);
+  }
+
+  return [[left, depthAt(left)], ...street.filter(([x]) => x > left && x < right), [right, depthAt(right)]];
+}
+
+export function parkingAisle(opening: Ring, end: number): Ring {
+  return [...opening, [opening[opening.length - 1][0], end], [opening[0][0], end]];
+}
+
 // Coordinates in this function run along the frontage and inward from it. Every
-// slot shares an edge with one uninterrupted aisle beginning at depth zero.
-export function* parkingLayouts(plot: Region, frontage: number, units: number): Generator<ParkingLayout> {
-  const width = frontage - aisleWidth;
+// slot shares an edge with one uninterrupted aisle beginning at the drawn edge.
+export function* parkingLayouts(plot: Region, street: Ring, units: number): Generator<ParkingLayout> {
+  const width = street[street.length - 1][0] - aisleWidth;
   if (width < -depthTolerance) return;
   const end = Math.max(0, width);
   const slices = Math.min(30, Math.max(1, Math.ceil(end / 1.8)));
@@ -84,8 +100,10 @@ export function* parkingLayouts(plot: Region, frontage: number, units: number): 
   const arrangements = [[units, 0], [0, units], [Math.ceil(units / 2), Math.floor(units / 2)]];
 
   for (const x of new Set([...offsets, ...alignedOffsets])) {
-    const [entry] = clearDepths(plot, x, x + aisleWidth, 0, lotDepth);
-    if (!entry || entry[0] !== 0) continue;
+    const opening = frontageOpening(street, x, x + aisleWidth);
+    const entryDepth = Math.max(...opening.map(([, depth]) => depth));
+    const [entry] = clearDepths(plot, x, x + aisleWidth, entryDepth, lotDepth);
+    if (!entry || entry[0] > entryDepth + depthTolerance) continue;
     const lastBay = entry[1] - aisleEndClearance;
     const leftClear = clearDepths(plot, x - bayDepth, x, initialBayDepth, lastBay);
     const rightClear = clearDepths(plot, x + aisleWidth, x + aisleWidth + bayDepth, initialBayDepth, lastBay);
@@ -95,7 +113,7 @@ export function* parkingLayouts(plot: Region, frontage: number, units: number): 
       const rightStart = rowStart(rightClear, right);
       if (leftStart === undefined || rightStart === undefined) continue;
       const lastStall = Math.max(leftStart + left * bayWidth, rightStart + right * bayWidth);
-      const lane = rectangle(x, 0, x + aisleWidth, lastStall + aisleEndClearance);
+      const lane = parkingAisle(opening, lastStall + aisleEndClearance);
       if (!contains(plot, lane)) continue;
       const rows = [[left, x - bayDepth, leftStart], [right, x + aisleWidth, rightStart]];
       const bays: Ring[] = [];

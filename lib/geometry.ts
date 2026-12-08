@@ -3,6 +3,7 @@ import type { Point, Region, Ring } from './types';
 const tolerance = 1e-7;
 export const maxCoordinate = 1_000;
 export const maxParcelCorners = 256;
+export const editorCoordinateScale = 100;
 
 export const plus = ([ax, ay]: Point, [bx, by]: Point): Point => [ax + bx, ay + by];
 export const minus = ([ax, ay]: Point, [bx, by]: Point): Point => [ax - bx, ay - by];
@@ -20,34 +21,41 @@ export function frontageRun(parcel: Ring, selected: number) {
   const count = parcel.length;
   const next = (index: number) => (index + 1) % count;
   const previous = (index: number) => (index + count - 1) % count;
-  const origin = parcel[selected];
-  const edge = minus(parcel[next(selected)], origin);
-  const size = length(edge);
-  const edgeIndices = new Set([selected]);
+  // Both chord endpoints and intermediate clicks may be rounded in two axes.
+  const roundingTolerance = Math.SQRT2 / editorCoordinateScale + 0.0001;
   let first = selected;
-  let last = selected;
+  let last = next(selected);
 
-  if (size > tolerance) {
-    const axis = multiply(edge, 1 / size);
-    const onLine = (point: Point) => Math.abs(cross(axis, minus(point, origin))) <= 0.0001;
-    function continues(index: number) {
-      const a = parcel[index];
-      const b = parcel[next(index)];
-      return !edgeIndices.has(index) && onLine(a) && onLine(b) && dot(minus(b, a), axis) > 0;
+  function isStraight(from: number, to: number) {
+    const start = parcel[from];
+    const span = minus(parcel[to], start);
+    const size = length(span);
+    if (size <= tolerance) return false;
+    const axis = multiply(span, 1 / size);
+    let advance = 0;
+    // Fit each candidate run against its whole chord so a short segment's
+    // rounding error does not change the bearing of the rest of the side.
+    for (let i = next(from); i !== to; i = next(i)) {
+      const offset = minus(parcel[i], start);
+      const distance = dot(offset, axis);
+      if (distance <= advance || distance >= size || Math.abs(cross(axis, offset)) > roundingTolerance) return false;
+      advance = distance;
     }
-
-    while (continues(previous(first))) {
-      first = previous(first);
-      edgeIndices.add(first);
-    }
-    while (continues(next(last))) {
-      last = next(last);
-      edgeIndices.add(last);
-    }
+    return true;
   }
 
-  const line: [Point, Point] = [parcel[first], parcel[next(last)]];
-  return { line, edgeIndices };
+  while (previous(first) !== last && isStraight(previous(first), last)) first = previous(first);
+  while (next(last) !== first && isStraight(first, next(last))) last = next(last);
+
+  const edgeIndices = new Set<number>();
+  const points: Ring = [];
+  for (let i = first; i !== last; i = next(i)) {
+    edgeIndices.add(i);
+    points.push(parcel[i]);
+  }
+  points.push(parcel[last]);
+  const line: [Point, Point] = [parcel[first], parcel[last]];
+  return { line, points, edgeIndices };
 }
 
 export function signedArea(ring: Ring) {

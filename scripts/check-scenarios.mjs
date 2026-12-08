@@ -8,6 +8,12 @@ const common = { frontage: 0, roadWidth: 6, use: 'apartments', storeys: 3, floor
 const rectangle = [[-42, 0], [42, 0], [42, -64], [-42, -64]];
 const splitFrontage = [...Array.from({ length: 22 }, (_, i) => [-42 + i * 4, 0]), [42, -64], [-42, -64]];
 const bentFrontage = [[-42, 0], [-38, 0], [-4, -8], [42, -8], [42, -64], [-42, -64]];
+const angle = 12.7 * Math.PI / 180;
+const roundedDiagonal = ([x, y]) => [x * Math.cos(angle) - (y + 32) * Math.sin(angle),
+  x * Math.sin(angle) + (y + 32) * Math.cos(angle) - 32].map((value) => Math.round(value * 100) / 100);
+const diagonal = rectangle.map(roundedDiagonal);
+const splitDiagonal = splitFrontage.map(roundedDiagonal);
+const diagonalBend = [[-42, 0], [-38, 0], [-34, -0.12], [42, -2.4], [42, -64], [-42, -64]].map(roundedDiagonal);
 const narrowEntrance = [[-4, 0], [4, 0], [4, -10], [42, -10], [42, -58], [-42, -58], [-42, -10], [-4, -10]];
 const offsetEntrance = [[-4, 0], [4, 0], [4, -3], [3.5, -3], [3.5, -11], [42, -11], [42, -60],
   [-42, -60], [-42, -11], [-2.5, -11], [-2.5, -3], [-4, -3]];
@@ -45,6 +51,13 @@ function clippedArea(subject, clip, operation) {
 
 const difference = (a, b) => clippedArea(a, b, clipping.ClipType.ctDifference);
 const overlap = (a, b) => clippedArea(a, b, clipping.ClipType.ctIntersection);
+
+function distanceToSegment([x, y], [ax, ay], [bx, by]) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const position = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx ** 2 + dy ** 2)));
+  return Math.hypot(x - ax - position * dx, y - ay - position * dy);
+}
 
 async function scenario(name, parcel, edits, assertResult, expectedHttp = 200) {
   const input = { parcel, ...common, ...edits };
@@ -95,11 +108,8 @@ function verifyFits(result, input) {
       assert.equal(concept.parking.length, concept.units);
       const lane = [[concept.accessLane]];
       assert.ok(difference(lane, plot) < tolerance, 'Entire driveway fits, including the entrance');
-      const lengths = concept.accessLane.map(([x, y], i) => {
-        const [nextX, nextY] = concept.accessLane[(i + 1) % 4];
-        return Math.hypot(nextX - x, nextY - y);
-      });
-      assert.ok(lengths.filter((distance) => Math.abs(distance - 6) < tolerance).length >= 2);
+      const across = concept.accessLane.map(([x, y]) => -(x - x0) * ny + (y - y0) * nx);
+      assert.ok(Math.abs(Math.max(...across) - Math.min(...across) - 6) < tolerance);
       assert.ok(concept.units < 15 || input.roadWidth >= 6);
       assert.ok(difference(lane, concept.paving) < tolerance, 'Driveway is continuously paved');
       assert.ok(concept.parking.every((bay) => Math.abs(ringArea(bay) - 12) < tolerance));
@@ -126,6 +136,32 @@ await scenario('A bend ends the selected frontage', bentFrontage, {}, (result) =
   assert.equal(result.frontageLength, 4);
   assert.equal(result.status, 'no-fit');
   assert.deepEqual(result.concepts, []);
+});
+
+const diagonalControl = await scenario('Rounded diagonal with a single frontage segment', diagonal, {}, verifyFits);
+function verifyDiagonalRun(result, input) {
+  verifyFits(result, input);
+  assert.ok(Math.abs(result.frontageLength - diagonalControl.frontageLength) < 0.00001);
+  assert.ok(Math.abs(result.area - ringArea(input.parcel)) < 0.00001, 'Preserves the input plot');
+  const [x0, y0] = result.road.near[0];
+  const [nx, ny] = result.road.inward;
+  const street = splitDiagonal.slice(0, 22);
+  for (const { accessLane } of result.concepts) {
+    const opening = accessLane.filter(([x, y]) => Math.abs((x - x0) * nx + (y - y0) * ny) < 0.015);
+    assert.ok(opening.length >= 3, 'The driveway follows the drawn frontage');
+    for (const point of opening) {
+      const distance = Math.min(...street.slice(1).map((end, index) => distanceToSegment(point, street[index], end)));
+      assert.ok(distance < 0.0002, 'The entire entrance starts at the original boundary');
+    }
+  }
+}
+
+await scenario('Rounded diagonal split into 4 m frontage segments', splitDiagonal, {}, verifyDiagonalRun);
+await scenario('Rounded diagonal run with reversed winding and selection at the seam',
+  [...splitDiagonal.slice(9), ...splitDiagonal.slice(0, 9)].reverse(), { frontage: splitDiagonal.length - 1 }, verifyDiagonalRun);
+await scenario('Real diagonal bend beyond drawing precision', diagonalBend, {}, (result) => {
+  assert.ok(result.frontageLength > 3.98 && result.frontageLength < 4.02);
+  assert.equal(result.status, 'no-fit');
 });
 
 function verifyDeepParking(result, input, shoulderDepth) {

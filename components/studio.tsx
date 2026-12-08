@@ -7,7 +7,7 @@ import {
   FileText, Layers3, Map, MapPin, Maximize, Minus, PencilLine, Plus, RotateCcw,
   SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
-import { areaOf, bounds, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
+import { areaOf, bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { initialScenario, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, Evaluation, Point, Ring, Scenario, SiteContext } from '@/lib/types';
 import { PlanView } from './plan-view';
@@ -101,7 +101,10 @@ const sourceCards = [
 const filedCenter: Point = [-3, -30];
 const filedFrame: Point = [205, 130];
 const bounded = (value: number) => Math.min(maxCoordinate, Math.max(-maxCoordinate, value));
-const snapPoint = ([x, y]: Point): Point => [Math.round(bounded(x) * 100) / 100, Math.round(bounded(y) * 100) / 100];
+const snapPoint = ([x, y]: Point): Point => [
+  Math.round(bounded(x) * editorCoordinateScale) / editorCoordinateScale,
+  Math.round(bounded(y) * editorCoordinateScale) / editorCoordinateScale,
+];
 
 export function Studio({ context, initialEvaluation }: { context: SiteContext; initialEvaluation: Evaluation }) {
   const viewer = useRef<HTMLElement>(null);

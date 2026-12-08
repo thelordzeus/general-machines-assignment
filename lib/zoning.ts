@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
 import { areaTolerance, combine, contains, expand, intersect, subtract } from './clipping';
-import { aisleWidth, designs, filedParking, fitPlates, noParking, parkingLayouts } from './fitting';
+import { aisleWidth, designs, filedParking, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayouts } from './fitting';
 import type { Design, ParkingLayout } from './fitting';
 import {
   areaOf, bounds, dot, edges, frontageRun, halfPlane, isSimpleParcel, length, maxCoordinate, maxParcelCorners,
@@ -120,15 +120,18 @@ export function evaluate(input: Scenario): Evaluation {
   const buildingHeight = storeys * floorHeight;
   const plot = ringRegion(parcel);
   const sides = edges(parcel);
-  const { line: [a, b], edgeIndices: streetEdges } = frontageRun(parcel, frontage);
+  const { line: [a, b], points: street, edgeIndices: streetEdges } = frontageRun(parcel, frontage);
   const frontageLength = length(minus(b, a));
   const tangent = multiply(minus(b, a), 1 / frontageLength);
   const inward = multiply([-tangent[1], tangent[0]], Math.sign(signed));
   const along: Point = [-inward[1], inward[0]];
-  const origin = dot(tangent, along) > 0 ? a : b;
+  const forward = dot(tangent, along) > 0;
+  const origin = forward ? a : b;
   const toLocal = (point: Point): Point => [dot(minus(point, origin), along), dot(minus(point, origin), inward)];
   const toWorld = ([x, y]: Point): Point => plus(origin, plus(multiply(along, x), multiply(inward, y)));
   const depthOf = (point: Point) => dot(minus(point, origin), inward);
+  const localStreet = street.map(toLocal);
+  if (!forward) localStreet.reverse();
   const geometryFiled = frontage === 0 && parcel.length === filedParcel.length
     && parcel.every(([x, y], index) => x === filedParcel[index][0] && y === filedParcel[index][1]);
   const road: Evaluation['road'] = {
@@ -204,9 +207,13 @@ export function evaluate(input: Scenario): Evaluation {
     ];
 
     if (apartments && layout.lane) {
-      const lane = bounds(layout.lane.map(toLocal));
+      const localLane = layout.lane.map(toLocal);
+      const lane = bounds(localLane);
       const width = lane.right - lane.left;
-      const continuous = Math.abs(lane.bottom) <= epsilon && lane.left >= -epsilon && lane.right <= frontageLength + epsilon
+      const opening = frontageOpening(localStreet, lane.left, lane.right);
+      const requiredAisle = parkingAisle(opening, lane.top);
+      const continuous = lane.left >= -epsilon && lane.right <= frontageLength + epsilon
+        && contains(ringRegion(localLane), requiredAisle)
         && contains(plot, layout.lane) && layout.bays.every((bay) => {
           const stall = bounds(bay.map(toLocal));
           return (Math.abs(stall.right - lane.left) <= epsilon || Math.abs(stall.left - lane.right) <= epsilon)
@@ -289,7 +296,7 @@ export function evaluate(input: Scenario): Evaluation {
         const units = perFloor * storeys;
         if (units >= 15 && roadWidth < 6) continue;
         if (areaOf(buildGround) < perFloor * 60) continue;
-        for (const layout of parkingLayouts(localPlot, frontageLength, units)) {
+        for (const layout of parkingLayouts(localPlot, localStreet, units)) {
           fit(layout, units);
           if (concepts.size === 2) break;
         }
