@@ -38,8 +38,18 @@ interface Props {
 const cameraOffset = new THREE.Vector3(140, 182, 171).setLength(920);
 const defaultOrbit = new THREE.Spherical().setFromVector3(cameraOffset);
 const approachDuration = 2_900;
-const settleDuration = 800;
+const approachTurn = THREE.MathUtils.degToRad(71);
+const orbitDuration = 5_600;
+const orbitRamp = 400;
 const smoothStep = (progress: number) => progress * progress * (3 - 2 * progress);
+
+function orbitProgress(elapsed: number) {
+  const remaining = orbitDuration - elapsed;
+  const cruise = orbitDuration - orbitRamp;
+  if (elapsed < orbitRamp) return elapsed ** 2 / (2 * orbitRamp * cruise);
+  if (remaining < orbitRamp) return 1 - remaining ** 2 / (2 * orbitRamp * cruise);
+  return (elapsed - orbitRamp / 2) / cruise;
+}
 
 function arrivalFrame(coverage: Ring) {
   const { left, right, bottom, top } = bounds(coverage);
@@ -305,7 +315,6 @@ export function Scene3D({ context, neighborhoodReady, arrival, scenario, evaluat
     let flight: (ReturnType<typeof arrivalFrame> & { started: number }) | null = null;
     const orbitPose = defaultOrbit.clone();
     const flightTarget = new THREE.Vector3();
-    const overshoot = THREE.MathUtils.degToRad(13);
 
     function finishArrival() {
       arrival.current.pending = false;
@@ -329,18 +338,24 @@ export function Scene3D({ context, neighborhoodReady, arrival, scenario, evaluat
         arrivalDecided = true;
       }
 
-      if (flight && (motion.matches || time - flight.started >= approachDuration + settleDuration)) finishArrival();
+      if (flight && (motion.matches || time - flight.started >= approachDuration + orbitDuration)) finishArrival();
       if (flight) {
         const elapsed = time - flight.started;
-        const approach = smoothStep(Math.min(elapsed / approachDuration, 1));
-        const settle = smoothStep(Math.max((elapsed - approachDuration) / settleDuration, 0));
-        orbitPose.theta = defaultOrbit.theta + THREE.MathUtils.lerp(THREE.MathUtils.degToRad(-58), overshoot, approach) * (1 - settle);
-        orbitPose.phi = THREE.MathUtils.lerp(.69, defaultOrbit.phi, approach);
-        flightTarget.lerpVectors(flight.target, controls.target, approach);
+        if (elapsed < approachDuration) {
+          const approach = smoothStep(elapsed / approachDuration);
+          orbitPose.theta = defaultOrbit.theta - approachTurn * (1 - approach);
+          orbitPose.phi = THREE.MathUtils.lerp(.69, defaultOrbit.phi, approach);
+          flightTarget.lerpVectors(flight.target, controls.target, approach);
+          const [span, depth] = viewport.current;
+          flightFrame = [flight.frame[0] * (span / flight.frame[0]) ** approach, flight.frame[1] * (depth / flight.frame[1]) ** approach];
+        } else {
+          orbitPose.theta = defaultOrbit.theta + 2 * Math.PI * orbitProgress(elapsed - approachDuration);
+          orbitPose.phi = defaultOrbit.phi;
+          flightTarget.copy(controls.target);
+          flightFrame = null;
+        }
         camera.position.setFromSpherical(orbitPose).add(flightTarget);
         camera.lookAt(flightTarget);
-        const [span, depth] = viewport.current;
-        flightFrame = [flight.frame[0] * (span / flight.frame[0]) ** approach, flight.frame[1] * (depth / flight.frame[1]) ** approach];
         project();
       } else controls.update();
 
