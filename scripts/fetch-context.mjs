@@ -31,9 +31,11 @@ function lines(geometry) {
   return [];
 }
 
+const extent = [100.59085, 13.79002, 100.59375, 13.79294];
+const [west, south, east, north] = extent;
 const area = {
   where: '1=1',
-  geometry: '100.59085,13.79002,100.59375,13.79294',
+  geometry: extent.join(','),
   geometryType: 'esriGeometryEnvelope',
   inSR: 4326,
   spatialRel: 'esriSpatialRelIntersects',
@@ -73,6 +75,7 @@ const data = {
   roadEdges: roadEdges.flatMap((feature) => lines(feature.geometry)),
   water: water.flatMap((feature) => polygons(feature.geometry)),
   zone: zone.flatMap((feature) => polygons(feature.geometry)),
+  coverage: [[west, south], [east, south], [east, north], [west, north]].map(local),
 };
 
 if (!data.zone.length || !data.buildings.length || !data.roadAreas.length) {

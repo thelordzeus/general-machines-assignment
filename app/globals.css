@@ -87,6 +87,7 @@ svg { flex-shrink: 0; }
 .scene-label { left: 15px; top: 15px; display: flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid #73877a66; background: #152821e6; border-radius: 6px; font-size: 11px; font-weight: 530; }
 .scene-label-dot { width: 7px; height: 7px; border-radius: 50%; background: #aab7ad; }
 .scene-label.fitting .scene-label-dot { background: #b0e7b8; }
+.scene-label.review .scene-label-dot { background: #edbe79; }
 .scene-guide { left: 15px; bottom: 14px; color: #dbebdf; background: #182c26e8; padding: 5px 8px; border-radius: 5px; font-size: 11px; }
 .scene-hint { position: absolute; top: 48%; left: 0; width: 100%; text-align: center; color: #d9e7dd; }
 .north-mark { top: 13px; right: 19px; display: grid; justify-items: center; font-size: 12px; font-weight: 600; }
@@ -102,6 +103,8 @@ svg { flex-shrink: 0; }
 .legend input { width: 12px; height: 12px; margin: 0; accent-color: #356b51; }
 .key { width: 9px; height: 9px; display: inline-block; border-radius: 2px; }
 .key-mass { background: #9dd5ae; }
+.key-review { background: #e3ba77; }
+.key-water { background: #327981; }
 .key-envelope { background: #c4e6df; border: 1px solid #76c1b6; }
 .key-context { background: #74867d; }
 .viewer-provenance { font-size: 11px; color: var(--muted); text-align: right; }
@@ -171,6 +174,7 @@ svg { flex-shrink: 0; }
 .checklist-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .checklist-heading h4 { font-size: 13px; font-weight: 640; }
 .pill-pass { color: #2b6242; background: #e6f3e8; }
+.pill-review { color: #794623; background: var(--amber-bg); }
 .pill-fail { color: #903e32; background: #fbeae5; }
 .checklist { margin: 0; padding: 0; list-style: none; }
 .check-item { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 11px 0; border-top: 1px solid #e8ede7; }

@@ -66,7 +66,9 @@ function CheckItem({ check }: { check: RuleCheck }) {
   </li>;
 }
 
-function ConceptPanel({ concept, active, onSelect }: { concept: Concept; active: boolean; onSelect: () => void }) {
+function ConceptPanel({ concept, active, needsSiteReview, onSelect }: {
+  concept: Concept; active: boolean; needsSiteReview: boolean; onSelect: () => void;
+}) {
   const failures = concept.checks.filter((check) => check.status === 'fail').length;
   const passed = concept.checks.filter((check) => check.status === 'pass').length;
 
@@ -86,7 +88,9 @@ function ConceptPanel({ concept, active, onSelect }: { concept: Concept; active:
       <div><dt>Building height</dt><dd>{format.format(concept.height)} <span>m</span></dd></div>
       <div><dt>Open space</dt><dd>{format.format(concept.openArea)} <span>m²</span></dd></div>
     </dl>
-    <div className="checklist-heading"><h4>Rule checks</h4><span className={`pill ${failures ? 'pill-fail' : 'pill-pass'}`}>{failures ? `${failures} failed` : `${passed} modeled passes`}</span></div>
+    <div className="checklist-heading"><h4>Rule checks</h4><span className={`pill ${failures ? 'pill-fail' : needsSiteReview ? 'pill-review' : 'pill-pass'}`}>
+      {failures ? `${failures} failed` : needsSiteReview ? 'Site review' : `${passed} modeled passes`}
+    </span></div>
     <ul className="checklist">{concept.checks.map((check) => <CheckItem key={check.id} check={check} />)}</ul>
   </article>;
 }
@@ -152,6 +156,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const evaluation = draft ? null : current?.data ?? null;
   const concept = evaluation?.concepts.find(({ id }) => id === active) ?? evaluation?.concepts[0] ?? null;
   const allowance = concept?.allowance;
+  const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
+  const mapCoverage = evaluation?.siteReview.mapCoverage;
+  const needsSiteReview = waterOverlapArea > 0 || mapCoverage === 'outside' || mapCoverage === 'partial';
   const filedOutline = scenario.parcel === initialScenario.parcel;
   const filedRoad = filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
   const zoneApplies = evaluation && evaluation.status !== 'outside-zone';
@@ -278,11 +285,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             </div>
           </header>
 
-          <div className={`viewer-status ${problem || noFit ? 'viewer-warning' : ''}`}>
+          <div className={`viewer-status ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
             <div className="viewer-status-copy" role={(!draft && current?.error) || draftError ? 'alert' : 'status'}>
               <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : current?.error ? 'Outline needs attention'
-                : evaluation?.status === 'outside-zone' ? 'Outside the supported zone' : noFit ? 'No fitting model' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
+                : evaluation?.status === 'outside-zone' ? 'Outside the supported zone' : noFit ? 'No fitting model'
+                : needsSiteReview ? 'Site review required' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
               {problem && <p>{problem}</p>}
+              {waterOverlapArea > 0 && <p><strong>Mapped water overlap.</strong> BMA water covers {format.format(waterOverlapArea)} m² of this plot. Verify the water boundary and legal status.</p>}
+              {mapCoverage === 'outside' && <p><strong>Outside loaded BMA map coverage.</strong> Nearby buildings, roads and water require separate verification.</p>}
+              {mapCoverage === 'partial' && <p><strong>Partial BMA map coverage.</strong> Part of the plot extends beyond the loaded buildings, roads and water extract.</p>}
               {draft && !problem && <p>Tap the map to add corners. The first straight side sets the frontage.</p>}
             </div>
             {draft ? <div className="draw-actions">
@@ -294,11 +305,11 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
           <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
             {view === '3d' ? <Scene3D context={context} scenario={scenario} evaluation={evaluation} concept={concept}
-              showEnvelope={showEnvelope} showContext={showContext} center={cameraCenter} frame={frame} cameraReset={cameraReset} zoom={cameraZoom} onUnavailable={unavailable} /> :
+              showEnvelope={showEnvelope} showContext={showContext} needsSiteReview={needsSiteReview} center={cameraCenter} frame={frame} cameraReset={cameraReset} zoom={cameraZoom} onUnavailable={unavailable} /> :
               <PlanView context={context} scenario={scenario} evaluation={evaluation} concept={concept} showEnvelope={showEnvelope} showContext={showContext}
-                selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={frame} draft={draft} onPan={pan}
+                needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={frame} draft={draft} onPan={pan}
                 onSelectVertex={setVertex} onMoveVertex={moveVertex} onDrawPoint={drawPoint} />}
-            <div className={`scene-label ${concept ? 'fitting' : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : 'Plot boundary')}</div>
+            <div className={`scene-label ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : 'Plot boundary')}</div>
             {view === 'plan' && <div className="north-mark" aria-label="North up"><span>N</span><ArrowUp /></div>}
             <div className="view-actions" role="group" aria-label="Viewer zoom controls">
               <button aria-label="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
@@ -310,11 +321,16 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           </div>
 
           <footer className="viewer-footer">
-            <div className="legend">{concept && <span><i className="key key-mass" /> Concept</span>}<label><input type="checkbox" checked={showEnvelope} onChange={(event) => setShowEnvelope(event.target.checked)} /><i className="key key-envelope" /> Allowed volume</label><label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label></div>
+            <div className="legend">
+              {concept && <span><i className={`key ${needsSiteReview ? 'key-review' : 'key-mass'}`} /> Concept</span>}
+              <label><input type="checkbox" checked={showEnvelope} onChange={(event) => setShowEnvelope(event.target.checked)} /><i className="key key-envelope" /> {allowance ? (needsSiteReview ? 'Study volume' : 'Allowed volume') : 'Setback and height limits'}</label>
+              <label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label>
+              {waterOverlapArea > 0 && <span><i className="key key-water" /> Water overlap</span>}
+            </div>
             <span className="viewer-provenance">{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span>
           </footer>
-          {allowance && evaluation?.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label="Allowed volume at the selected height">
-            <div className="allowance-heading"><h3>Example allowed volume</h3><p>{format.format(allowance.height)} m high · {allowance.limitingRule} governs footprint</p></div>
+          {allowance && evaluation?.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label={needsSiteReview ? 'Study volume for site review' : 'Allowed volume at the selected height'}>
+            <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example allowed volume'}</h3><p>{format.format(allowance.height)} m high · {allowance.limitingRule} governs footprint</p></div>
             <dl>
               <div><dt>Floor plate</dt><dd>{fixed.format(allowance.footprintArea)} m²</dd></div>
               <div><dt>Gross floor area</dt><dd>{fixed.format(allowance.floorArea)} m²</dd></div>
@@ -329,6 +345,17 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             </dl>
             <p className="allowance-note">The thin outline marks the setback and height area.</p>
           </section>}
+          {showEnvelope && evaluation?.status === 'no-fit' && evaluation.frontSetback !== null && evaluation.privateSetback !== null && evaluation.heightLimit !== null &&
+            <section className="allowance-summary" aria-label="Setback and height limits">
+              <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {format.format(scenario.storeys * scenario.floorHeight)} m</p></div>
+              <dl>
+                <div><dt>Setback and height area</dt><dd>{format.format(areaOf(evaluation.setbackRegion))} m²</dd></div>
+                <div><dt>Modeled height ceiling</dt><dd>{fixed.format(evaluation.heightLimit)} m</dd></div>
+                <div><dt>Front setback</dt><dd>{format.format(evaluation.frontSetback)} m</dd></div>
+                <div><dt>Private-edge setback</dt><dd>{format.format(evaluation.privateSetback)} m</dd></div>
+              </dl>
+              <p className="allowance-note">These limits show the setback and street-height checks. A fitting concept also needs to pass the area and access checks.</p>
+            </section>}
         </section>
 
         <aside className="card settings" aria-labelledby="settings-title">
@@ -370,7 +397,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
       <section className="concept-section" aria-labelledby="concepts-title" aria-busy={pending}>
         <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
-        {evaluation?.concepts.length ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={concept?.id === item.id} onSelect={() => {
+        {evaluation?.concepts.length ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={concept?.id === item.id} needsSiteReview={needsSiteReview} onSelect={() => {
           setActive(item.id);
           viewer.current?.focus({ preventScroll: true });
           viewer.current?.scrollIntoView({ block: 'start' });

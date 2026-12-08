@@ -60,6 +60,12 @@ export type EnvelopeBand =
   | { region: Region; roof: 'street' }
   | { region: Region; roof: 'scope'; height: number };
 
+export interface SiteReview {
+  waterOverlap: Region;
+  waterOverlapArea: number;
+  mapCoverage: 'complete' | 'partial' | 'outside';
+}
+
 export interface Evaluation {
   status: 'ready' | 'outside-zone' | 'outside-profile' | 'no-fit';
   message?: string;
@@ -73,6 +79,7 @@ export interface Evaluation {
   buildableArea: number | null;
   heightLimit: number | null;
   setbackRegion: Region;
+  siteReview: SiteReview;
   mode: 'filed' | 'scenario';
   road: {
     near: [Point, Point];
@@ -97,4 +104,5 @@ export interface SiteContext {
   roadEdges: Ring[];
   water: Region;
   zone: Region;
+  coverage: Ring;
 }

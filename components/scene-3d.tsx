@@ -13,6 +13,7 @@ interface Props {
   concept: Concept | null;
   showEnvelope: boolean;
   showContext: boolean;
+  needsSiteReview: boolean;
   center: Point;
   frame: Point;
   cameraReset: number;
@@ -108,7 +109,7 @@ function free(group: THREE.Group) {
   group.clear();
 }
 
-export function Scene3D({ context, scenario, evaluation, concept, showEnvelope, showContext, center, frame, cameraReset, zoom, onUnavailable }: Props) {
+export function Scene3D({ context, scenario, evaluation, concept, showEnvelope, showContext, needsSiteReview, center, frame, cameraReset, zoom, onUnavailable }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const built = useRef<{
     environment: THREE.Group;
@@ -265,15 +266,27 @@ export function Scene3D({ context, scenario, evaluation, concept, showEnvelope, 
       surface(group, showEnvelope ? concept.allowance.planting : concept.planting, '#477e50', 0.075);
       surface(group, concept.paving, '#68776c', 0.08);
       for (const bay of concept.parking) trace(group, bay, '#baccc0', 0.1);
-      extrude(group, [concept.footprint], concept.height, '#aee0b4', '#76ba9b');
+      extrude(group, [concept.footprint], concept.height, needsSiteReview ? '#e4c080' : '#aee0b4', needsSiteReview ? '#aa8559' : '#76ba9b');
       for (let i = 1; i <= scenario.storeys; i++) {
-        trace(group, concept.footprint, '#dbffe6', i * scenario.floorHeight + 0.026, true, 0.82);
+        trace(group, concept.footprint, needsSiteReview ? '#ffebc0' : '#dbffe6', i * scenario.floorHeight + 0.026, true, 0.82);
       }
     }
 
-    if (evaluation && showEnvelope && concept) {
+    if (evaluation && evaluation.siteReview.waterOverlapArea > 0) {
+      const water = evaluation.siteReview.waterOverlap;
+      surface(group, water, '#327981', 0.105);
+      for (const ring of water.flat()) trace(group, ring, '#8bd3d7', 0.12);
+    }
+
+    if (evaluation && showEnvelope && evaluation.setbackRegion.length) {
       trace(group, evaluation.road.far, '#e5b878', 0.09, false, 0.8);
-      for (const ring of evaluation.setbackRegion.flat()) trace(group, ring, '#88a4a2', 0.115, true, 0.64);
+      for (const ring of evaluation.setbackRegion.flat()) {
+        trace(group, ring, '#a7c0ba', 0.115, true, 0.78);
+        if (!concept) trace(group, ring, '#a7c0ba', scenario.storeys * scenario.floorHeight, true, 0.55);
+      }
+    }
+
+    if (showEnvelope && concept) {
       for (const polygon of concept.allowance.region) {
         volume(group, polygon, () => concept.allowance.height);
         for (let level = 1; level < scenario.storeys; level++) {
@@ -283,7 +296,7 @@ export function Scene3D({ context, scenario, evaluation, concept, showEnvelope, 
     }
     repaint();
     return () => free(group);
-  }, [concept, evaluation, scenario, showEnvelope]);
+  }, [concept, evaluation, scenario, showEnvelope, needsSiteReview]);
 
   useEffect(() => {
     if (!built.current) return;

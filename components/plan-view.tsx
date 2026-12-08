@@ -32,6 +32,7 @@ interface Props {
   concept: Concept | null;
   showEnvelope: boolean;
   showContext: boolean;
+  needsSiteReview: boolean;
   selectedVertex: number;
   zoom: number;
   center: Point;
@@ -52,7 +53,7 @@ const directions: Record<string, Point> = {
 };
 
 export function PlanView({
-  context, scenario, evaluation, concept, showEnvelope, showContext, selectedVertex, zoom,
+  context, scenario, evaluation, concept, showEnvelope, showContext, needsSiteReview, selectedVertex, zoom,
   center, frame, draft, onPan, onSelectVertex, onMoveVertex, onDrawPoint,
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
@@ -185,11 +186,14 @@ export function PlanView({
         <path d={regionPath(concept.paving)} fill="#52625a" />
         {concept.parking.map((bay, i) => <path key={i} d={path(bay)} fill="none" stroke="#a8b7a8" strokeWidth=".17" />)}
       </g>}
-      {allowance && <g fillRule="evenodd" aria-hidden="true">
-        <path d={regionPath(evaluation?.setbackRegion ?? [])} fill="none" stroke="#8ca5a3" strokeWidth=".24" strokeDasharray="1.4 1.3" />
-        <path d={regionPath(allowance.region)} fill="#74cfd233" stroke="#74cfd2" strokeWidth=".42" />
-      </g>}
-      {concept && <path d={path(concept.footprint)} fill="#a3e6bb" stroke="#e3fff0" strokeWidth=".45" aria-hidden="true" />}
+      {evaluation && evaluation.siteReview.waterOverlapArea > 0 &&
+        <path d={regionPath(evaluation.siteReview.waterOverlap)} className="water-overlap" fillRule="evenodd" fill="#327981" stroke="#8bd3d7" strokeWidth=".42" aria-hidden="true" />}
+      {showEnvelope && evaluation && evaluation.setbackRegion.length > 0 &&
+        <path d={regionPath(evaluation.setbackRegion)} className="setback-outline" fillRule="evenodd" fill="none"
+          stroke="#a7c0ba" strokeWidth={allowance ? '.24' : '.5'} strokeDasharray="1.4 1.3" aria-hidden="true" />}
+      {allowance && <path d={regionPath(allowance.region)} fillRule="evenodd" fill="#74cfd233" stroke="#74cfd2" strokeWidth=".42" aria-hidden="true" />}
+      {concept && <path d={path(concept.footprint)} fill={needsSiteReview ? '#e3ba77' : '#a3e6bb'}
+        stroke={needsSiteReview ? '#f8dfa8' : '#e3fff0'} strokeWidth=".45" aria-hidden="true" />}
       {evaluation && <line x1={evaluation.road.far[0][0]} y1={-evaluation.road.far[0][1]} x2={evaluation.road.far[1][0]} y2={-evaluation.road.far[1][1]}
         stroke="#efc17e" strokeWidth=".35" strokeDasharray="2 1" aria-hidden="true" />}
       <line x1={ax} y1={-ay} x2={bx} y2={-by} stroke="#efc17e" strokeWidth=".65" aria-hidden="true" />

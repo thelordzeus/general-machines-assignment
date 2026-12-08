@@ -119,6 +119,16 @@ export function evaluate(input: Scenario): Evaluation {
   const apartments = use === 'apartments';
   const buildingHeight = storeys * floorHeight;
   const plot = ringRegion(parcel);
+  const waterOverlap = intersect(plot, context.water);
+  const waterOverlapArea = areaOf(waterOverlap);
+  const mapExtent = ringRegion(context.coverage);
+  const outsideMap = areaOf(subtract(plot, mapExtent));
+  const siteReview: Evaluation['siteReview'] = {
+    waterOverlap: waterOverlapArea > areaTolerance ? waterOverlap : [],
+    waterOverlapArea: waterOverlapArea > areaTolerance ? waterOverlapArea : 0,
+    mapCoverage: outsideMap <= areaTolerance ? 'complete'
+      : areaOf(intersect(plot, mapExtent)) <= areaTolerance ? 'outside' : 'partial',
+  };
   const sides = edges(parcel);
   const { line: [a, b], points: street, edgeIndices: streetEdges } = frontageRun(parcel, frontage);
   const frontageLength = length(minus(b, a));
@@ -141,7 +151,7 @@ export function evaluate(input: Scenario): Evaluation {
   };
   const base: Evaluation = {
     status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null, openSpaceCoverageLimit: null,
-    frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [],
+    frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [], siteReview,
     mode: geometryFiled && roadWidth === site.frontageWidth ? 'filed' : 'scenario',
     envelope: [], concepts: [],
   };
@@ -228,6 +238,21 @@ export function evaluate(input: Scenario): Evaluation {
     }
     if ((apartments && !layout.lane) || checks.some(({ status }) => status === 'fail')) return null;
 
+    if (siteReview.waterOverlapArea > 0) {
+      const footprintWater = areaOf(intersect(building, siteReview.waterOverlap));
+      checks.push({
+        id: 'water-overlap', label: 'Mapped water overlap', status: 'review',
+        value: footprintWater > areaTolerance ? `${area(footprintWater)} of footprint` : `${area(siteReview.waterOverlapArea)} of plot`,
+        requirement: 'Verify the water boundary, legal status and any applicable setbacks.', source: sources.basemap,
+      });
+    }
+    if (siteReview.mapCoverage !== 'complete') {
+      checks.push({
+        id: 'map-coverage', label: 'BMA map coverage', status: 'review',
+        value: siteReview.mapCoverage === 'outside' ? 'Outside extract' : 'Partial coverage',
+        requirement: 'Verify surrounding buildings, roads and water beyond the loaded map extent.', source: sources.basemap,
+      });
+    }
     checks.push({
       id: 'survey', label: 'Survey and road alignment', status: 'review', value: geometryFiled ? 'Plan-derived' : 'Scenario',
       requirement: 'Confirm cadastral corners, legal road edges and the height datum against survey control.', source: sources.road,

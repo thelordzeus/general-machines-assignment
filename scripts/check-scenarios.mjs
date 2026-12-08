@@ -210,6 +210,37 @@ await scenario('Blocked access with no continuous 6 m route', narrowNeck, {}, (r
   assert.deepEqual(result.envelope, []);
 });
 
+await scenario('Mapped water overlap requires review', [[-52, -65], [3, -65], [3, -115], [-52, -115]],
+  { use: 'house', storeys: 2, floorHeight: 3.3 }, (result, input) => {
+    verifyFits(result, input);
+    assert.equal(result.siteReview.mapCoverage, 'complete');
+    assert.ok(Math.abs(result.siteReview.waterOverlapArea - 1_795.96) < tolerance);
+    assert.ok(Math.abs(regionArea(result.siteReview.waterOverlap) - result.siteReview.waterOverlapArea) < tolerance);
+    assert.ok(result.concepts.every(({ checks }) => checks.some(({ id, status }) => id === 'water-overlap' && status === 'review')));
+  });
+
+await scenario('In-zone plot outside the BMA context extract', [[675, 520], [725, 520], [725, 486], [675, 486]], {}, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.siteReview.mapCoverage, 'outside');
+  assert.ok(result.concepts.every(({ checks }) => checks.some(({ id, status }) => id === 'map-coverage' && status === 'review')));
+});
+
+await scenario('Plot partly outside the BMA context extract', [[110, -20], [180, -20], [180, -55], [110, -55]], {}, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.siteReview.mapCoverage, 'partial');
+});
+
+await scenario('Flag lot retains setback and height limits with no parking fit',
+  [[-2.9, 0], [2.9, 0], [2.9, -18], [22, -18], [22, -50], [-30, -50], [-30, -18], [-2.9, -18]], {}, (result) => {
+    assert.equal(result.status, 'no-fit');
+    assert.deepEqual(result.concepts, []);
+    assert.deepEqual(result.envelope, []);
+    assert.ok(Math.abs(regionArea(result.setbackRegion) - 1_198.46) < tolerance);
+    assert.equal(result.frontSetback, 3);
+    assert.equal(result.privateSetback, 3);
+    assert.ok(result.heightLimit >= 10.8);
+  });
+
 function verifyOutside(result) {
   assert.equal(result.status, 'outside-zone');
   for (const key of ['maxFloorArea', 'profileFloorArea', 'openSpaceCoverageLimit', 'frontSetback', 'privateSetback', 'buildableArea', 'heightLimit']) {
