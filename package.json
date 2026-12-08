@@ -1,0 +1,33 @@
+{
+  "name": "soi-62-envelope",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22 <27"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start --hostname 0.0.0.0",
+    "typecheck": "next typegen && tsc --noEmit",
+    "data:refresh": "node scripts/fetch-context.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "lucide-react": "^1.23.0",
+    "next": "16.5.1",
+    "polygon-clipping": "^0.15.7",
+    "proj4": "^2.20.2",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "three": "^0.185.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.185.0",
+    "typescript": "^5.9.3"
+  }
+}

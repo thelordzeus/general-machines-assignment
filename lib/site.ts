@@ -1,0 +1,56 @@
+import type { Ring, Scenario } from './types';
+
+const eia = 'https://eia.onep.go.th/services/web//doc/download-eia?id=8980';
+const bma = 'https://cpudgiapp.bangkok.go.th/arcgis/rest/services';
+export const sources = {
+  area: `${eia}#page=1298`,
+  road: `${eia}#page=1316`,
+  zoning: `${eia}#page=1321`,
+  plan: 'https://eia.onep.go.th/services/web//doc/download-eia-method?id=8980#page=131',
+  filing: 'https://eia.onep.go.th/eia/detail?id=8980',
+  roadInventory: `${bma}/ROAD/ROAD_BMA/FeatureServer/1/query?objectIds=9082&outFields=ROAD_NAME%2CROAD_WIDTH%2CSURFACE_WIDTH&returnGeometry=false&f=pjson`,
+  zoneGeometry: `${bma}/GI_Platform/BMAGI_Planing/MapServer/1/query?objectIds=337&outFields=OBJECTID%2CLUP_SUBZON&outSR=4326&f=geojson`,
+  basemap: `${bma}/Basemap_Service/CPUD_Basemap_2568/MapServer`,
+  planningLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/tk10.pdf#page=29',
+  buildingLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=15',
+  sideLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=16',
+  parkingLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=27',
+  accessLaw: 'https://webportal.bangkok.go.th/public/user_files_editor/76/law/y07.pdf#page=29',
+  nationalLaw: 'https://infocenter.oic.go.th/upload/cms/1792382006_7336.pdf',
+};
+
+export const site = {
+  title: 3128,
+  landNumber: 4853,
+  surveyNumber: 291,
+  zone: 'Yo.7-10',
+  deedArea: 5364,
+  filedFrontage: 83.87,
+  frontageWidth: 6,
+};
+
+// Measured from the filed drawing in local plan coordinates. East is right and
+// north is up. Orienting the plan to BMA map features does not set survey corners.
+const outline: Ring = [
+  [-41.935, 0], [41.935, 0], [39.95, -19.93], [38.96, -33.2],
+  [37.8, -47.31], [36.62, -63], [27.5, -63.58], [10.8, -64.35],
+  [-5.9, -64.08], [-10.4, -63.47], [-45.9, -62.85],
+];
+
+// Keep the dimensioned frontage fixed and calibrate the scanned depth to the deed area.
+const tracedArea = Math.abs(outline.reduce((sum, [x, y], i) => {
+  const [nextX, nextY] = outline[(i + 1) % outline.length];
+  return sum + x * nextY - nextX * y;
+}, 0)) / 2;
+
+export const filedParcel: Ring = outline.map(([x, y]) => [x, y * site.deedArea / tracedArea]);
+
+export const initialScenario: Scenario = {
+  parcel: filedParcel,
+  frontage: 0,
+  roadWidth: site.frontageWidth,
+  use: 'apartments',
+  storeys: 3,
+  floorHeight: 3.6,
+  scale: 1,
+};
