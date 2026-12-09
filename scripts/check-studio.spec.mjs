@@ -15,6 +15,35 @@ const isEvaluation = (response) => new URL(response.url()).pathname === '/api/ev
 const zoneBadge = (page) => page.locator('.project-tags .pill');
 const resetInputs = (page) => page.getByRole('button', { name: 'Reset all design inputs' });
 
+test('the filed apartment shows permit documents for the special-building height criterion', async ({ page }) => {
+  const disclosure = page.getByRole('region', { name: 'Full regulatory allowance' });
+  const permitReview = disclosure.getByText('Special building permit review', { exact: true });
+  const roof = page.locator('.rule-lead');
+  const floor = page.getByRole('spinbutton', { name: 'Floor-to-floor' });
+
+  await page.getByRole('link', { name: 'Inputs', exact: true }).click();
+  await page.getByLabel('Storeys', { exact: true }).selectOption('4');
+  for (const [floorHeight, roofHeight] of [['3.7', '14.8'], ['3.75', '15']]) {
+    await floor.fill(floorHeight);
+    await expect(roof).toContainText(`${roofHeight} m roof`);
+    await expect(permitReview).toHaveCount(0);
+  }
+
+  const evaluated = page.waitForResponse(isEvaluation);
+  await floor.fill('3.8');
+  const result = await (await evaluated).json();
+  expect(result.profileFloorArea).toBe(1_000);
+  expect(result.concepts[0].allowance.floorArea).toBeLessThanOrEqual(1_000);
+  await expect(roof).toContainText('15.2 m roof');
+  await expect(disclosure).toContainText('Full regulatory allowance unresolved');
+  await expect(permitReview).toBeVisible();
+  await expect(disclosure).toContainText('calculation documents');
+  await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §5(107)(c)', exact: true }))
+    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=6');
+  await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §7', exact: true }))
+    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=7');
+});
+
 test('valid numeric typing applies live while invalid drafts retain the applied value', async ({ page }) => {
   const requests = [];
   page.on('request', (request) => {

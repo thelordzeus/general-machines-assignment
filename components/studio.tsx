@@ -541,6 +541,14 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         <div id="envelope" className="panel-section" tabIndex={-1}>
           {evaluation?.fullAllowance && <section className="allowance-disclosure" aria-label="Full regulatory allowance">
             <h3>Full regulatory allowance unresolved</h3><p>{evaluation.fullAllowance.explanation}</p>
+            {evaluation.explanation && evaluation.explanation.selectedHeight > 15 && <>
+              <p><strong>Special building permit review</strong></p>
+              <p>A measured height over 15 m meets the height criterion for a special building. Verify the proposed height and include the required calculation documents with the construction permit application if the class applies.</p>
+              <div className="rule-sources">
+                <a className="rule-source" href={sources.classificationLaw} target="_blank" rel="noreferrer">Bangkok ordinance §5(107)(c)<ArrowUpRight /></a>
+                <a className="rule-source" href={sources.buildingPermitLaw} target="_blank" rel="noreferrer">Bangkok ordinance §7<ArrowUpRight /></a>
+              </div>
+            </>}
           </section>}
           <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
             failureFeedback={failureFeedback} drawing={draft !== null}
