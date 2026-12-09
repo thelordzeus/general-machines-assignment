@@ -368,6 +368,61 @@ test.describe('expanded portrait plan gestures', () => {
     }
   });
 
+  for (const { width, height, x, y } of [
+    { width: 360, height: 640, x: 48, y: 147 },
+    { width: 390, height: 844, x: 53, y: 196 },
+  ]) {
+    test(`resizing the ${width} × ${height} viewport releases a held corner without moving it north or south`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height });
+      const plan = page.getByRole('group', { name: 'Editable site plan in metres' });
+      const corner = page.getByRole('button', { name: 'Plot corner 1', exact: true });
+      await readPlan(plan);
+      await plan.evaluate((node) => node.addEventListener('gotpointercapture', (event) => {
+        node.dataset.resizePointerId = String(event.pointerId);
+      }, { once: true }));
+      const touch = await context.newCDPSession(page);
+      const firstResponse = page.waitForResponse(isEvaluation);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 6, y }] });
+      const { bounds: held } = await readPlan(plan);
+      const firstX = await corner.getAttribute('cx');
+      expect(Number(firstX)).toBeGreaterThan(-41.935);
+      await expect(corner).toHaveAttribute('cy', '0');
+      const pointer = Number(await plan.getAttribute('data-resize-pointer-id'));
+      const hasCapture = () => plan.evaluate((node, id) => node.hasPointerCapture(id), pointer);
+      expect(await hasCapture()).toBe(true);
+
+      await page.setViewportSize({ width, height: height - 50 });
+      await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(height - 50);
+      await readPlan(plan);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 12, y }] });
+      const resized = await readPlan(plan);
+      await expect(corner).toHaveAttribute('cy', '0');
+      await expect(corner).toHaveAttribute('cx', firstX);
+      expect(resized.bounds.height).toBeLessThan(held.height);
+      expect(await hasCapture()).toBe(false);
+      expect(await plan.evaluate((node) => node.parentElement.style.inset)).toBe('');
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const response = await firstResponse;
+      expect(response.status()).toBe(200);
+      expect(response.request().postDataJSON().parcel[0]).toEqual([Number(firstX), 0]);
+
+      const next = await corner.evaluate((node) => {
+        const point = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+        return { x: point.x, y: point.y };
+      });
+      const nextResponse = page.waitForResponse(isEvaluation);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [next] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: next.x + 6, y: next.y }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const recovered = await nextResponse;
+      expect(recovered.status()).toBe(200);
+      const [easting, northing] = recovered.request().postDataJSON().parcel[0];
+      expect(easting).toBeGreaterThan(Number(firstX));
+      expect(northing).toBe(0);
+    });
+  }
+
   for (const end of ['touchEnd', 'touchCancel', 'lostpointercapture']) {
     test(`a pan keeps its scale as a warning arrives and releases the layout on ${end}`, async ({ page, context }) => {
       expect(await setHouseHeight(page, 1)).not.toBe('outside-profile');
@@ -707,6 +762,7 @@ test('Condo Layout area distinguishes connected ground from the parking footprin
 test('keyboard picker activation keeps focus with the choices and cards still focus the viewer', async ({ page }) => {
   await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
   await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  await expect(page.locator('#concepts')).toBeFocused();
   const picker = page.getByRole('group', { name: 'Choose a concept', exact: true });
   const condo = picker.getByRole('button', { name: 'Taller Condo', exact: true });
   const garden = picker.getByRole('button', { name: 'Garden Bar', exact: true });
