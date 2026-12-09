@@ -9,6 +9,7 @@ import {
   SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import { ruleOverlay } from '@/lib/envelope-overlay';
+import { formatStudyHeight } from '@/lib/envelope-rules';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
@@ -551,7 +552,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             failureFeedback={failureFeedback} drawing={draft !== null}
             onSelect={selectRule} onBasis={setRuleBasis} />
           {allowance && evaluation?.explanation && evaluation.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label="Modeled study volume at the selected height">
-            <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example study volume'}</h3><p>{format.format(allowance.height)} m high, {allowance.limitingRule} governs footprint</p></div>
+            <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example study volume'}</h3><p>{formatStudyHeight(allowance.height)} high, {allowance.limitingRule} governs footprint</p></div>
             <dl>
               <div><dt>Floor plate</dt><dd>{fixed.format(allowance.footprintArea)} m²</dd></div>
               <div><dt>Gross floor area</dt><dd>{fixed.format(allowance.floorArea)} m²</dd></div>

@@ -251,3 +251,50 @@ test('the road metric uses assumptions for a changed frontage and a new pond plo
   await expect(width.locator('dt')).toHaveText('Confirmed public ROW');
   await expect(page.locator('.viewer-status-copy')).toContainText(/2 fitting concepts|Site review required/);
 });
+
+test('the narrow-road setback explains the national tier and the local residential exception', async ({ page }) => {
+  const reading = page.locator('#rule-reading');
+  await page.getByRole('link', { name: 'Inputs', exact: true }).click();
+  await page.getByRole('spinbutton', { name: 'Floor-to-floor' }).fill('2.60');
+  await page.getByRole('slider', { name: 'Footprint scale' }).press('Home');
+  await expect(page.locator('.current-concept .concept-metrics')).toContainText('720.1');
+  await expect(page.locator('.rule-lead')).toContainText('7.8 m roof');
+  await page.getByRole('link', { name: 'Envelope', exact: true }).click();
+  await page.getByRole('button', { name: 'Selected concept', exact: true }).click();
+  await page.getByRole('button', { name: /^Street setback / }).click();
+
+  await expect(reading.locator('dl > div').filter({ hasText: 'Minimum setback' }).locator('dd')).toHaveText('3 m');
+  await expect(reading).toContainText('Ministerial Regulation 55 §41 applies to buildings over two storeys or over 8 m.');
+  await expect(reading).toContainText('Roads under 10 m require 6 m from the centreline. This sets the modeled frontage minimum at 3 m.');
+  await expect(reading).toContainText(/Bangkok ordinance §50 exempts residential buildings.*1,000 m² GFA.*taller-building tier/);
+  await expect(reading).toContainText('Bangkok ordinance §55 requires 1 m of clearance all around');
+
+  await page.getByRole('button', { name: 'Study example', exact: true }).click();
+  await expect(reading).not.toContainText('exempts residential buildings');
+});
+
+test('the street setback and volume show the precise 15 m clearance transition', async ({ page }) => {
+  const reading = page.locator('#rule-reading');
+  const minimum = reading.locator('dl > div').filter({ hasText: 'Minimum setback' }).locator('dd');
+  const volumeHeight = page.locator('.allowance-heading p');
+  const floor = page.getByRole('spinbutton', { name: 'Floor-to-floor' });
+  await page.getByRole('link', { name: 'Inputs', exact: true }).click();
+  await page.getByLabel('Storeys', { exact: true }).selectOption('4');
+  await page.getByRole('spinbutton', { name: 'Road width' }).fill('10');
+  await floor.fill('3.75');
+  await expect(page.locator('.rule-lead')).toContainText('15 m roof');
+  await page.getByRole('link', { name: 'Envelope', exact: true }).click();
+  await page.getByRole('button', { name: /^Street setback / }).click();
+
+  await expect(minimum).toHaveText('1 m');
+  await expect(volumeHeight).toContainText('15.00 m high');
+  await expect(reading).toContainText('Bangkok ordinance §55 requires 1 m of clearance all around at or below 15 m.');
+  await expect(reading).toContainText('The modeled roof is 15.00 m.');
+
+  await floor.fill('3.76');
+  await expect(minimum).toHaveText('2 m');
+  await expect(volumeHeight).toContainText('15.04 m high');
+  await expect(reading).toContainText('Bangkok ordinance §55 requires 2 m of clearance all around above 15 m.');
+  await expect(reading).toContainText('The modeled roof is 15.04 m.');
+  await expect(reading).toContainText('The street tier gives 1 m inside the modeled frontage.');
+});
