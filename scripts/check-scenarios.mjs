@@ -1148,6 +1148,14 @@ const rearCourtParcel = [
   [-3, 0], [3, 0], [3, -3], [8, -3], [8, -17.4], [3, -17.4], [3, -32], [6, -32], [6, -44], [18, -44],
   [18, -58], [-18, -58], [-18, -44], [-6, -44], [-6, -32], [-3, -32], [-3, -17.4], [-8, -17.4], [-8, -3], [-3, -3],
 ];
+await scenario('The 14 m parcel fits with its connected court',
+  [[-7, 20], [7, 20], [7, -40], [-7, -40]], {}, (result, input) => {
+    const condo = verifyFlagLotFrontage(result, input);
+    assert.equal(condo.storeys, 8);
+    assert.equal(condo.checks.find(({ id }) => id === 'front-court').label, 'Connected front court');
+    assert.ok(condo.floorArea > 1_000);
+  });
+
 const rearCourtAngle = 0.179;
 const rotatedRearCourtParcel = rearCourtParcel.map(([x, y]) => [
   x * Math.cos(rearCourtAngle) - y * Math.sin(rearCourtAngle), x * Math.sin(rearCourtAngle) + y * Math.cos(rearCourtAngle),

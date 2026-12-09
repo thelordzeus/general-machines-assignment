@@ -671,10 +671,12 @@ async function drawReviewPlot(page, parcel, zoomOut = 0) {
   return response.json();
 }
 
+const noFitWarningParcel = [[-7, 20], [7, 20], [7, 18], [5, 18], [5, -40], [-7, -40]];
+
 test('the no-fit warning passes the reported corner drag through to Plan', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const timeOrigin = await page.evaluate(() => performance.timeOrigin);
-  const parcel = [[-7, 20], [7, 20], [7, -40], [-7, -40]];
+  const parcel = noFitWarningParcel;
   const drawn = page.waitForRequest((request) => request.url().endsWith('/api/evaluate'));
   const result = await drawReviewPlot(page, parcel);
   expect((await drawn).postDataJSON()).toEqual({ parcel, frontage: 0, roadWidth: 6, use: 'apartments', storeys: 3, floorHeight: 3.6, scale: 1 });
@@ -694,6 +696,12 @@ test('the no-fit warning passes the reported corner drag through to Plan', async
   });
   expect(location.x).toBeCloseTo(397.12, 1);
   expect(location.y).toBeCloseTo(184.8, 1);
+  const warningBounds = await page.locator('.viewer-status.viewer-warning').boundingBox();
+  expect(warningBounds).not.toBeNull();
+  expect(location.x).toBeGreaterThan(warningBounds.x);
+  expect(location.x).toBeLessThan(warningBounds.x + warningBounds.width);
+  expect(location.y).toBeGreaterThan(warningBounds.y);
+  expect(location.y).toBeLessThan(warningBounds.y + warningBounds.height);
   expect(location.hitsPlan).toBe(true);
 
   const edited = page.waitForResponse(isEvaluation);
@@ -712,7 +720,7 @@ test('the no-fit warning passes the reported corner drag through to Plan', async
 
 test('View limits reveals the selected no-fit Condo limits and reason', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  const { tallerCondo } = await drawReviewPlot(page, [[-7, 20], [7, 20], [7, -40], [-7, -40]]);
+  const { tallerCondo } = await drawReviewPlot(page, noFitWarningParcel);
   expect(tallerCondo.status).toBe('no-fit');
 
   const concepts = page.getByRole('link', { name: 'Concepts', exact: true });
