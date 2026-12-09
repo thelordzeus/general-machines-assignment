@@ -17,6 +17,8 @@ const diagonalBend = [[-42, 0], [-38, 0], [-34, -0.12], [42, -2.4], [42, -64], [
 const narrowEntrance = [[-4, 0], [4, 0], [4, -10], [42, -10], [42, -58], [-42, -58], [-42, -10], [-4, -10]];
 const offsetEntrance = [[-4, 0], [4, 0], [4, -3], [3.5, -3], [3.5, -11], [42, -11], [42, -60],
   [-42, -60], [-42, -11], [-2.5, -11], [-2.5, -3], [-4, -3]];
+const asymmetricParking = [[-10, 0], [-4, 0], [-4, -2], [25, -2], [25, -34], [-4, -34],
+  [-4, -10], [-10, -10], [-10, -5.5], [-15, -5.5], [-15, -2], [-10, -2]];
 // Deed 3128 shifted 70 m east in the app's local grid.
 const shiftedDeed = [[28.065, 0], [111.935, 0], [109.95, -20.24616036], [108.96, -33.72666955],
   [107.8, -48.06050411], [106.62, -63.99940306], [97.5, -64.58860391], [80.8, -65.37081884],
@@ -77,9 +79,9 @@ async function scenario(name, parcel, edits, assertResult, expectedHttp = 200) {
   return data;
 }
 
-function verifyFits(result, input) {
+function verifyFits(result, input, expectedDesigns = ['courtyard', 'garden']) {
   assert.equal(result.status, 'ready');
-  assert.deepEqual(result.concepts.map(({ id }) => id), ['courtyard', 'garden']);
+  assert.deepEqual(result.concepts.map(({ id }) => id), expectedDesigns);
   assert.ok(Math.abs(result.openSpaceCoverageLimit - result.area * 0.7) < tolerance);
   const plot = [[input.parcel]];
   for (const concept of result.concepts) {
@@ -87,6 +89,7 @@ function verifyFits(result, input) {
     const plate = [[concept.footprint]];
     assert.equal(mass.region.length, 1, 'Example volume is connected');
     assert.ok(difference(mass.region, plot) < tolerance, 'Envelope stays inside plot');
+    assert.ok(difference(mass.region, result.setbackRegion) < tolerance, 'Envelope stays within setback and height limits');
     assert.ok(difference(plate, mass.region) < tolerance, 'Concept stays inside its envelope');
     assert.ok(overlap(mass.region, concept.paving) < tolerance, 'Envelope misses paved access');
     assert.ok(Math.abs(regionArea(mass.region) - mass.footprintArea) < tolerance);
@@ -120,6 +123,13 @@ function verifyFits(result, input) {
     }
   }
   assert.ok(Math.abs(result.buildableArea - regionArea(result.envelope.flatMap(({ region }) => region))) < tolerance);
+}
+
+function verifyNoConcept(result, buildableArea) {
+  assert.equal(result.status, 'no-fit');
+  assert.deepEqual(result.concepts, []);
+  assert.deepEqual(result.envelope, []);
+  assert.equal(result.buildableArea, buildableArea);
 }
 
 const normal = await scenario('Rectangle control and all volume budgets', rectangle, {}, verifyFits);
@@ -191,6 +201,42 @@ await scenario('Offset 6 m passage inside an 8 m entrance', offsetEntrance, {}, 
     assert.ok(Math.abs(Math.min(...accessLane.map(([x]) => x)) + 2.5) < tolerance);
   }
 });
+
+function verifyAsymmetricParking(result, input, expectedLeft) {
+  verifyFits(result, input);
+  assert.equal(result.frontageLength, 6);
+  const [left, right] = input.parcel.slice(0, 2).map(([x]) => x).sort((a, b) => a - b);
+  const plot = [[input.parcel]];
+  for (const { accessLane, parking, paving, floorArea, units } of result.concepts) {
+    assert.equal(units, 3);
+    assert.ok(floorArea >= 60 * units, 'Each parked unit has at least 60 m² of GFA');
+    const laneDepths = accessLane.map(([, y]) => y);
+    const laneEnd = Math.min(...laneDepths);
+    closeTo(Math.max(...laneDepths), 0, 'Aisle starts at the frontage');
+    assert.ok(laneEnd >= -10 - tolerance, 'Aisle stops before the parcel narrows');
+    const leftBays = parking.filter((bay) => Math.abs(Math.max(...bay.map(([x]) => x)) - left) < tolerance);
+    assert.equal(leftBays.length, expectedLeft);
+    assert.equal(parking.length - leftBays.length, units - expectedLeft);
+    for (const [i, bay] of parking.entries()) {
+      const xs = bay.map(([x]) => x);
+      const ys = bay.map(([, y]) => y);
+      if (!leftBays.includes(bay)) closeTo(Math.min(...xs), right, 'Right bay shares an edge with the aisle');
+      closeTo(Math.max(...xs) - Math.min(...xs), 5, 'Perpendicular bay depth');
+      closeTo(Math.max(...ys) - Math.min(...ys), 2.4, 'Bay width along the aisle');
+      assert.ok(Math.min(...ys) >= laneEnd + 2 - tolerance, 'Aisle reaches past the entire bay');
+      assert.ok(difference([[bay]], plot) < tolerance, 'Bay stays inside the parcel');
+      assert.ok(difference([[bay]], paving) < tolerance, 'Bay is paved');
+      assert.ok(overlap([[bay]], [[accessLane], ...parking.slice(0, i).map((other) => [other])]) < tolerance,
+        'Bay does not overlap the aisle or other bays');
+    }
+  }
+}
+
+await scenario('Asymmetric parking with a 1+2 split', asymmetricParking, {},
+  (result, input) => verifyAsymmetricParking(result, input, 1));
+await scenario('Mirrored asymmetric parking with a 2+1 split', asymmetricParking.map(([x, y]) => [-x, y]), {},
+  (result, input) => verifyAsymmetricParking(result, input, 2));
+
 await scenario('Deed 3128 shifted 70 m east', shiftedDeed, {}, (result, input) => {
   verifyFits(result, input);
   assert.equal(result.mode, 'scenario');
@@ -209,9 +255,34 @@ await scenario('Former disconnected driveway', brokenDrive, {}, (result, input) 
 });
 
 await scenario('Blocked access with no continuous 6 m route', narrowNeck, {}, (result) => {
-  assert.equal(result.status, 'no-fit');
-  assert.deepEqual(result.concepts, []);
-  assert.deepEqual(result.envelope, []);
+  verifyNoConcept(result, null);
+});
+
+const houseInputs = { use: 'house', storeys: 2, floorHeight: 3.3 };
+const houseParcel = (width, depth) => [[-width / 2, 0], [width / 2, 0], [width / 2, -depth], [-width / 2, -depth]];
+function verifyHouseFits(result, input, expectedDesigns) {
+  verifyFits(result, input, expectedDesigns);
+  assert.ok(result.buildableArea > 0);
+  for (const { footprint } of result.concepts) assert.ok(ringArea(footprint) >= 30, 'House plate reaches 30 m²');
+}
+
+for (const [width, depth, expectedDesigns] of [[7, 30], [9, 12], [9, 9, ['garden']], [12, 8]]) {
+  await scenario(`${width} × ${depth} m house`, houseParcel(width, depth), houseInputs,
+    (result, input) => verifyHouseFits(result, input, expectedDesigns));
+}
+await scenario('Rounded diagonal 7 × 30 m house', houseParcel(7, 30).map(roundedDiagonal), houseInputs, verifyHouseFits);
+
+for (const [name, width, depth] of [['Below minimum plate area', 8, 8], ['Below minimum span', 6.6, 24]]) {
+  await scenario(name, houseParcel(width, depth), houseInputs, (result) => {
+    verifyNoConcept(result, null);
+    assert.ok(result.explanation.geometricArea > 0, 'Geometric ground survives the missing fit');
+    closeTo(regionArea(result.setbackRegion), result.explanation.geometricArea, 'Retained setback and height area');
+  });
+}
+await scenario('House with no area after setbacks', houseParcel(3, 12), houseInputs, (result) => {
+  verifyNoConcept(result, 0);
+  assert.deepEqual(result.setbackRegion, []);
+  assert.equal(result.explanation.geometricArea, 0);
 });
 
 await scenario('Mapped water overlap requires review', [[-52, -65], [3, -65], [3, -115], [-52, -115]],
@@ -236,9 +307,7 @@ await scenario('Plot partly outside the BMA context extract', [[110, -20], [180,
 
 await scenario('Flag lot retains setback and height limits with no parking fit',
   [[-2.9, 0], [2.9, 0], [2.9, -18], [22, -18], [22, -50], [-30, -50], [-30, -18], [-2.9, -18]], {}, (result) => {
-    assert.equal(result.status, 'no-fit');
-    assert.deepEqual(result.concepts, []);
-    assert.deepEqual(result.envelope, []);
+    verifyNoConcept(result, null);
     assert.ok(Math.abs(regionArea(result.setbackRegion) - 1_198.46) < tolerance);
     assert.equal(result.frontSetback, 3);
     assert.equal(result.privateSetback, 3);
