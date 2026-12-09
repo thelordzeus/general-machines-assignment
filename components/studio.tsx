@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
+import { filedSubjectBuildings, withFiledBuildingHeights } from '@/lib/map-display';
 import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
 import { EnvelopeRulesPanel, OpenSpaceBreakdown } from './envelope-rules-panel';
@@ -175,7 +176,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     arrival.current.finish?.();
   }
   const panelOpen = !panelHidden && !exploring;
-  const city = neighborhood ?? context;
+  const mapContext = neighborhood ?? context;
+  const city = useMemo(() => withFiledBuildingHeights(mapContext), [mapContext]);
   const neighborhoodView = useMemo(() => {
     const { left, right, bottom, top } = bounds(city.coverage);
     return { center: [(left + right) / 2, (bottom + top) / 2] as Point, frame: [(right - left) * .92, (top - bottom) * .86] as Point };
@@ -458,6 +460,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <strong>Explore Wang Thonglang</strong>
           <span>{format.format(city.buildings.length)} mapped buildings · BMA 2025</span>
           <span>Solids: recorded heights. Outlines: height not recorded.</span>
+          <span>Buildings A and B · {filedSubjectBuildings.storeys} storeys · {fixed.format(filedSubjectBuildings.height)} m to the roof deck.{' '}
+            <a href={filedSubjectBuildings.source} target="_blank" rel="noreferrer">ONEP filing</a></span>
           {neighborhood === undefined && <span>Loading the wider neighborhood. Showing the smaller site extract.</span>}
           {neighborhood === null && <span>Wider neighborhood unavailable. Showing the smaller site extract and its reduced coverage.</span>}
         </div> : <div className={`viewer-status map-glass ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
