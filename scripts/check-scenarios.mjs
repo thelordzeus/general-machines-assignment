@@ -1143,3 +1143,40 @@ await scenario('Reflected 6 m-neck flag retains its court fit', auditedCourtFlag
   assert.equal(condo.parking.length, expected.parking.length);
   closeTo(condo.floorArea, expected.floorArea, 'The reflection preserves court fit and gross area');
 });
+
+const rearCourtParcel = [
+  [-3, 0], [3, 0], [3, -3], [8, -3], [8, -17.4], [3, -17.4], [3, -32], [6, -32], [6, -44], [18, -44],
+  [18, -58], [-18, -58], [-18, -44], [-6, -44], [-6, -32], [-3, -32], [-3, -17.4], [-8, -17.4], [-8, -3], [-3, -3],
+];
+const rearCourtAngle = 0.179;
+const rotatedRearCourtParcel = rearCourtParcel.map(([x, y]) => [
+  x * Math.cos(rearCourtAngle) - y * Math.sin(rearCourtAngle), x * Math.sin(rearCourtAngle) + y * Math.cos(rearCourtAngle),
+]);
+for (const [name, parcel, verify] of [
+  ['An aisle continues past the front parking pocket to a rear court', rearCourtParcel, verifyFlagLotFrontage],
+  ['A rotated rear court retains its continuous aisle connection', rotatedRearCourtParcel, verifyTallerCondo],
+]) {
+  await scenario(name, parcel, {}, (result, input) => {
+    const condo = verify(result, input);
+    assert.equal(condo.storeys, 8);
+    assert.equal(condo.height, 22.95);
+    assert.equal(condo.checks.find(({ id }) => id === 'front-court').label, 'Connected front court');
+    assert.ok(condo.floorArea >= 1_056 - tolerance);
+    const { near: [[x0, y0]], inward: [nx, ny] } = result.tallerCondo.road;
+    const depth = ([x, y]) => (x - x0) * nx + (y - y0) * ny;
+    const deepestBay = Math.max(...condo.parking.flat().map(depth));
+    const aisleEnd = Math.max(...condo.accessLane.map(depth));
+    const courtStart = Math.min(...condo.footprint.map(depth)) - 12;
+    assert.ok(deepestBay <= 17.4 + 1e-7 && aisleEnd > 32);
+    assert.ok(Math.abs(aisleEnd - courtStart) < 1e-7, 'The continuous aisle ends at the 12 m court edge');
+    assert.ok(difference([[condo.accessLane]], [[input.parcel]]) < 0.005, 'Extended aisle stays inside the parcel');
+    assert.ok(difference([[condo.accessLane]], condo.paving) < 0.005, 'The extension is included in the paving budget');
+  });
+}
+
+const pinchedCourtParcel = rearCourtParcel.map(([x, y]) =>
+  [Math.abs(x) === 3 && (y === -17.4 || y === -32) ? Math.sign(x) * 2.9 : x, y]);
+await scenario('A neck narrower than the aisle blocks the rear court', pinchedCourtParcel, {}, (result) => {
+  assert.equal(result.tallerCondo.status, 'no-fit');
+  assert.equal(result.tallerCondo.concepts.length, 0);
+});

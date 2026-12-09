@@ -5,7 +5,7 @@ import type { Region, Ring } from './types';
 
 // Length comparisons allow for coordinate transform roundoff, below the clipping grid.
 const roundoff = 1e-7;
-const courtDepth = 12;
+export const courtDepth = 12;
 type Box = ReturnType<typeof bounds>;
 
 export type CondoFrontage =

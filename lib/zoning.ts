@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
 import { areaTolerance, combine, contains, expand, grid, intersect, subtract, subtractPlanting } from './clipping';
-import { condoFrontage } from './condo-frontage';
+import { condoFrontage, courtDepth } from './condo-frontage';
 import type { CondoFrontage } from './condo-frontage';
 import {
   allAroundClearance, classifyBlock, condoTarget, extraLargeFloorArea, highRiseHeight, largeBuildingAreaThreshold, largeBuildingParkingAreaPerBay, parkingBayMinimum,
@@ -10,7 +10,7 @@ import { envelopeRules, footprintRuleIds, formatStudyHeight } from './envelope-r
 import {
   aisleWidth, designs, filedParking, fitCondoPlate, fitCondoPlateNearStreet, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayoutSearch, surfaceBayUpperBound,
 } from './fitting';
-import type { ParkingLayout } from './fitting';
+import type { ParkingLayout, ParkingLayoutWithReach } from './fitting';
 import {
   areaOf, bounds, dot, edges, frontageRun, halfPlane, isSimpleParcel, length, maxCoordinate, maxParcelCorners,
   minus, multiply, plus, rectangle, ringRegion, segmentClearance, setbackBuffer, signedArea,
@@ -716,6 +716,8 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const localGround = intersect(buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal))),
       halfPlane([0, 0], [0, 1], fittingDepth));
     const localWater = waterOverlap.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
+    const groundEnd = bounds(localGround.flat(2)).top;
+    const courtLayouts: { layout: ParkingLayoutWithReach; maximum: number }[] = [];
     let placed: Concept | null = null;
     let foundAisle = false;
 
@@ -742,12 +744,52 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       return plate && access ? candidate(condoDesign, plate.map(toWorld), toWorldLayout(layout), null, access) : null;
     }
 
+    function tryExtendedCourt(layout: ParkingLayoutWithReach, maximum: number) {
+      const lane = bounds(layout.lane);
+      const pavement = areaOf(layout.paving);
+      const minimum = Math.max(minimumPlate, (placed?.footprintArea ?? 0) + 0.002);
+      const cap = Math.min(maximum, plotArea - 2 * pavement) - 0.03;
+      if (cap < minimum) return null;
+      const width = lane.right - lane.left;
+      const bayBounds = layout.bays.map(bounds);
+      const opening = layout.lane.slice(0, -2);
+      function limitAtFront(front: number) {
+        const end = front - courtDepth;
+        if (end <= lane.top || end > layout.aisleEndLimit) return 0;
+        return plotArea - 2 * (pavement + width * (end - lane.top)) - 0.03;
+      }
+      function connectCourt(plate: Ring, water?: Region) {
+        const end = bounds(plate).bottom - courtDepth;
+        const accessLane = parkingAisle(opening, end);
+        const access = condoFrontage(plate, localPlot, accessLane, bayBounds, localStreet, water);
+        return access?.kind === 'court' ? { access, accessLane, end } : null;
+      }
+
+      // Only consider plates beyond the existing aisle's court reach. Their
+      // minimum extension ends at the court's front edge, clear of the plate.
+      const rear = intersect(localGround, halfPlane([0, 0], [0, 1], lane.top + courtDepth));
+      const plate = fitCondoPlate(rear, minimum, cap, lane, (trial) => connectCourt(trial) !== null, limitAtFront);
+      const court = plate && connectCourt(plate, localWater);
+      if (!plate || !court) return null;
+      const extension = rectangle(lane.left, lane.top, lane.right, court.end);
+      const paving = combine([layout.paving, ringRegion(extension)]);
+      return candidate(condoDesign, plate.map(toWorld), toWorldLayout({ lane: court.accessLane, bays: layout.bays, paving }), null, court.access);
+    }
+
     for (let bays = maximumBays; bays >= minimumBays; bays--) {
       const parkingPlate = bays * largeBuildingParkingAreaPerBay / storeys;
       const largestWithBays = Math.min(maximumPlate, parkingPlate);
       if (placed && largestWithBays <= placed.footprintArea + 0.03) break;
+      // Save a bounded set of continuous aisles per bay count for court recovery.
+      let remainingCourtLayouts = 8;
       for (const layout of layoutsFor(bays)) {
         placed = tryLayout(layout, largestWithBays) ?? placed;
+        const end = layout.lane[layout.lane.length - 1][1];
+        if (!placed && remainingCourtLayouts > 0 && layout.aisleEndLimit > end
+          && end + courtDepth + 2.7 <= groundEnd) {
+          courtLayouts.push({ layout, maximum: largestWithBays });
+          remainingCourtLayouts--;
+        }
         // A later offset or stall split can be the first usable frontage.
         // Stop at the area bound after allowing for the fitting margin.
         if (placed && placed.footprintArea >= largestWithBays - 0.05) break;
@@ -776,6 +818,12 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
           placed = tryLayout(layout, largestWithBays, true) ?? placed;
           if ((placed && placed.footprintArea >= largestWithBays - 0.05) || ++attempts >= 24) break;
         }
+      }
+    }
+    if (!placed) {
+      for (const { layout, maximum } of courtLayouts) {
+        placed = tryExtendedCourt(layout, maximum) ?? placed;
+        if (placed && placed.footprintArea >= maximum - 0.05) break;
       }
     }
     if (!placed) {

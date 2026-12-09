@@ -34,6 +34,11 @@ export interface ParkingLayout {
   paving: Region;
 }
 
+export interface ParkingLayoutWithReach extends ParkingLayout {
+  lane: Ring;
+  aisleEndLimit: number;
+}
+
 export const noParking: ParkingLayout = { lane: null, bays: [], paving: [] };
 
 export function surfaceBayUpperBound(plot: Region) {
@@ -181,7 +186,7 @@ function preferRightEdge(vertices: Ring, frontageLength: number) {
   return false;
 }
 
-export function parkingLayoutSearch(plot: Region, street: Ring): (units: number, budget?: PavingBudget) => Generator<ParkingLayout> {
+export function parkingLayoutSearch(plot: Region, street: Ring): (units: number, budget?: PavingBudget) => Generator<ParkingLayoutWithReach> {
   const frontageLength = street[street.length - 1][0];
   const width = frontageLength - aisleWidth;
   if (width < -depthTolerance) return function* () {};
@@ -196,7 +201,7 @@ export function parkingLayoutSearch(plot: Region, street: Ring): (units: number,
   const alignedOffsets = vertices.flatMap(([x]) => [x, x - aisleWidth]).filter((x) => x > 0 && x < end);
   const allOffsets = [...new Set([...offsets, ...alignedOffsets])];
   const sides = stripSides(plot);
-  const profiles = new Map<number, { opening: Ring; left: DepthRange[]; right: DepthRange[] } | null>();
+  const profiles = new Map<number, { opening: Ring; aisleEndLimit: number; left: DepthRange[]; right: DepthRange[] } | null>();
   let recoveryOrder: { fromRight: boolean; offsets: number[] } | undefined;
 
   return function* (units, budget) {
@@ -225,7 +230,7 @@ export function parkingLayoutSearch(plot: Region, street: Ring): (units: number,
           profiles.set(x, null);
         } else {
           const lastBay = entry[1] - aisleEndClearance;
-          profiles.set(x, { opening,
+          profiles.set(x, { opening, aisleEndLimit: entry[1],
             left: clearSpans(sides, x - bayDepth, x, initialBayDepth, lastBay),
             right: clearSpans(sides, x + aisleWidth, x + aisleWidth + bayDepth, initialBayDepth, lastBay),
           });
@@ -271,7 +276,7 @@ export function parkingLayoutSearch(plot: Region, street: Ring): (units: number,
               bays.push(rectangle(start, depth, start + bayDepth, depth + bayWidth));
             }
           }
-          if (bays.length === units) yield { lane, bays, paving: combine(paving.map(ringRegion)) };
+          if (bays.length === units) yield { lane, bays, paving: combine(paving.map(ringRegion)), aisleEndLimit: profile.aisleEndLimit };
         }
       }
     }
@@ -431,20 +436,31 @@ function clearCondoAisle({ left, right, bottom, top }: Box, lane: Box) {
   return closest.overlap <= depthTolerance ? closest.plate() : null;
 }
 
-export function fitCondoPlate(available: Region, minimum: number, maximum: number, lane: Box, accepts: (plate: Ring) => boolean) {
+export function fitCondoPlate(
+  available: Region, minimum: number, maximum: number, lane: Box, accepts: (plate: Ring) => boolean,
+  limitAtFront?: (depth: number) => number,
+) {
   if (maximum < minimum) return null;
   let best: Ring | null = null;
   let bestArea = minimum - 0.001;
   const boxes = interiorBoxSearch(available, minimum);
+  // Extension trials also try the long, nearly horizontal setback edges.
+  // A sampled box can begin just before the clear side of a setback step.
+  const alignedFronts = limitAtFront ? [...new Set(available.flat().flatMap(edges)
+    .filter(([a, b]) => Math.abs(Math.round(a[1] * grid) - Math.round(b[1] * grid)) <= 1)
+    .sort(([a, b], [c, d]) => Math.abs(d[0] - c[0]) - Math.abs(b[0] - a[0]))
+    .map(([a, b]) => Math.max(a[1], b[1])))].slice(0, 6) : [];
   for (const inset of [0.4, 0, 0.08]) {
     for (const box of boxes(inset)) {
       // Try the road-facing end first. The second position leaves depth for
       // an on-site front court when the direct street-facing test does not fit.
-      for (const bottom of new Set([box.bottom, Math.max(box.bottom, 12)])) {
+      const fronts = [box.bottom, Math.max(box.bottom, 12)];
+      if (alignedFronts.length) fronts.push(...alignedFronts.filter((front) => front > box.bottom && front < box.top));
+      for (const bottom of new Set(fronts)) {
         const depth = box.top - bottom;
         if (depth < 2.7) continue;
         const width = box.right - box.left;
-        const plateArea = Math.min(maximum, width * depth);
+        const plateArea = Math.min(maximum, width * depth, limitAtFront?.(bottom) ?? maximum);
         if (plateArea < minimum || plateArea <= bestArea) continue;
         const h = Math.min(depth, Math.max(plateArea / width, Math.sqrt(plateArea / 1.15)));
         const w = plateArea / h;
