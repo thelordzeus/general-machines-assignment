@@ -1,6 +1,13 @@
 import { sources } from './site';
 import type { EnvelopeRuleId, FootprintRuleId, RuleStatus, SourceReference } from './types';
 
+const studyHeightNumber = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+
+export function formatStudyHeight(height: number) {
+  const formatted = studyHeightNumber.format(height);
+  return height > 15 && formatted === '15.00' ? 'just over 15 m' : `${formatted} m`;
+}
+
 export const footprintRuleIds: FootprintRuleId[] = ['layout', 'far', 'open-space', 'planting', 'study-limit'];
 export const envelopeRuleIds: EnvelopeRuleId[] = [
   'street-setback', 'private-setback', 'street-height', 'far', 'open-space', 'planting', 'study-limit', 'layout',

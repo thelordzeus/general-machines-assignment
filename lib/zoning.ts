@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
 import { areaTolerance, combine, contains, expand, intersect, subtract } from './clipping';
-import { envelopeRules, footprintRuleIds } from './envelope-rules';
+import { envelopeRules, footprintRuleIds, formatStudyHeight } from './envelope-rules';
 import { aisleWidth, designs, filedParking, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayouts } from './fitting';
 import type { Design, ParkingLayout } from './fitting';
 import {
@@ -52,11 +52,14 @@ function check(id: string, label: string, pass: boolean, value: string, requirem
   return { id, label, status: pass ? 'pass' : 'fail', value, requirement, source };
 }
 
-function requiredFrontageSetback(width: number, tallerBuilding: boolean) {
-  if (!tallerBuilding) return width < 6 ? 3 - width / 2 : 0;
-  if (width < 10) return 6 - width / 2;
-  if (width <= 20) return width / 10;
-  return 2;
+function streetSetbackTier(width: number, tallerBuilding: boolean) {
+  if (!tallerBuilding) return {
+    minimum: width < 6 ? 3 - width / 2 : 0,
+    condition: 'The 3 m centreline requirement applies to roads under 6 m.',
+  };
+  if (width < 10) return { minimum: 6 - width / 2, condition: 'Roads under 10 m require 6 m from the centreline.' };
+  if (width <= 20) return { minimum: width / 10, condition: 'Roads 10–20 m wide require 10% of their width from the road edge.' };
+  return { minimum: 2, condition: 'Roads over 20 m wide require 2 m from the road edge.' };
 }
 
 function minimumOpenArea(plot: number, plate: number, floors: number) {
@@ -233,12 +236,34 @@ export function evaluate(input: Scenario): Evaluation {
 
   const privateSetback = storeys >= 3 || buildingHeight > 9 ? 3 : 2;
   const allAround = buildingHeight > 15 ? 2 : apartments ? 1 : 0;
-  const frontSetback = Math.max(allAround, requiredFrontageSetback(roadWidth, storeys > 2 || buildingHeight > 8));
+  const tallerBuilding = storeys > 2 || buildingHeight > 8;
+  const streetTier = streetSetbackTier(roadWidth, tallerBuilding);
+  const frontSetback = Math.max(allAround, streetTier.minimum);
   const streetSources: SourceReference[] = [
     { label: 'Ministerial Regulation 55 §41', href: sources.nationalStreetLaw },
     { label: 'Bangkok ordinance §50', href: sources.streetSetbackLaw },
     ...(allAround > 0 ? [{ label: 'Bangkok ordinance §55 (all-around clearance)', href: sources.sideLaw }] : []),
   ];
+
+  function streetSetbackReading(used: number | null, floorArea: number | null): RuleReading {
+    const nationalRule = tallerBuilding ? 'Ministerial Regulation 55 §41 applies to buildings over two storeys or over 8 m.'
+      : 'Ministerial Regulation 55 §41 sets the public-road setback.';
+    const streetMinimum = streetTier.minimum > allAround ? `This sets the modeled frontage minimum at ${metres(streetTier.minimum)}.`
+      : `The street tier gives ${metres(streetTier.minimum)} inside the modeled frontage.`;
+    const notes = [`${nationalRule} ${streetTier.condition} ${streetMinimum}`];
+
+    if (tallerBuilding && (storeys <= 3 || buildingHeight <= 10) && (floorArea === null || floorArea <= 1_000)) {
+      const exception = 'Bangkok ordinance §50 exempts residential buildings up to three storeys or 10 m with up to 1,000 m² GFA from its taller-building tier.';
+      notes.push(floorArea === null ? exception : `${exception} The modeled design meets this exception at ${area(floorArea)} GFA.`);
+    }
+    if (allAround > 0) {
+      const threshold = allAround === 2 ? 'above 15 m' : 'at or below 15 m';
+      const clearance = `Bangkok ordinance §55 requires ${metres(allAround)} of clearance all around ${threshold}. The modeled roof is ${formatStudyHeight(buildingHeight)}.`;
+      notes.push(allAround > streetTier.minimum ? `${clearance} This sets the modeled frontage minimum at ${metres(allAround)}.` : clearance);
+    }
+    return { ...reading(frontSetback, used, 'minimum'), notes };
+  }
+
   const privateEdges = sides.filter((_, i) => !streetEdges.has(i));
   const privateBands = combine(privateEdges.map(([p, q]) => setbackBuffer(p, q, privateSetback)));
   const frontSpace = halfPlane(origin, inward, frontSetback);
@@ -261,12 +286,16 @@ export function evaluate(input: Scenario): Evaluation {
   const planeThrough = (depth: number): HeightPlane => [
     planePoint(left, -roadWidth), planePoint(right, -roadWidth), planePoint(right, depth), planePoint(left, depth),
   ];
+  const scenarioSetback = streetSetbackReading(null, null);
   const explanation: EnvelopeExplanation = {
     storeys, selectedHeight: buildingHeight, geometricArea, streetStrip, privateStrip,
     heightPlane: planeThrough(top),
     heightCut: heightDepth <= top ? [planePoint(left, heightDepth), planePoint(right, heightDepth)] : null,
     rules: {
-      'street-setback': pendingRule(frontSetback, null, frontageShapes && frontSetback + epsilon >= heightDepth ? 'shapes' : 'headroom'),
+      'street-setback': {
+        status: frontageShapes && frontSetback + epsilon >= heightDepth ? 'shapes' : 'headroom',
+        footprintLimit: null, example: scenarioSetback, concept: scenarioSetback, sources: streetSources,
+      },
       'private-setback': pendingRule(privateSetback, null, areaOf(intersect(privateStrip, roofSpace)) > areaTolerance ? 'shapes' : 'headroom'),
       'street-height': pendingRule(null, null, frontageShapes && heightDepth + epsilon >= frontSetback ? 'shapes' : 'headroom'),
       far: pendingRule(maxFloorArea, maxFloorArea / storeys),
@@ -276,7 +305,6 @@ export function evaluate(input: Scenario): Evaluation {
       layout: pendingRule(null),
     },
   };
-  explanation.rules['street-setback'].sources = streetSources;
   explanation.rules['open-space'].sources = openSpaceTests(plotArea, 0, storeys).map((test) => test.source);
   const result: Evaluation = {
     ...base, maxFloorArea, profileFloorArea, openSpaceCoverageLimit, frontSetback, privateSetback, heightLimit,
@@ -443,7 +471,7 @@ export function evaluate(input: Scenario): Evaluation {
       return { status: cap.governs.includes(id) ? 'governs' : 'headroom', footprintLimit: cap.limits[id], example, concept };
     }
     const rules: RuleResults = {
-      'street-setback': spatialRule('street-setback', reading(frontSetback, exampleFront, 'minimum'), reading(frontSetback, frontDistance, 'minimum')),
+      'street-setback': spatialRule('street-setback', streetSetbackReading(exampleFront, allowance.floorArea), streetSetbackReading(frontDistance, floorArea)),
       'private-setback': spatialRule('private-setback', reading(privateSetback, privateClearance(allocated), 'minimum'), reading(privateSetback, sideDistance, 'minimum')),
       'street-height': spatialRule('street-height', reading(heightAt(exampleFront), buildingHeight), reading(roofLimit, buildingHeight)),
       far: quantityRule('far', reading(maxFloorArea, allowance.floorArea), reading(maxFloorArea, floorArea)),

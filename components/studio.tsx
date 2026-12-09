@@ -9,6 +9,7 @@ import {
   SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import { ruleOverlay } from '@/lib/envelope-overlay';
+import { formatStudyHeight } from '@/lib/envelope-rules';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { filedSubjectBuildings, withFiledBuildingHeights } from '@/lib/map-display';
 import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
@@ -86,6 +87,10 @@ function CheckItem({ check }: { check: RuleCheck }) {
     </div>
     <div className="check-value"><span>{check.value}</span><span className="check-state">{check.status === 'review' ? 'Review' : check.status}</span></div>
   </li>;
+}
+
+function hasRoadContinuationReview(concept: Concept | null) {
+  return concept?.checks.some(({ id, status }) => id === 'road-continuation' && status === 'review') ?? false;
 }
 
 function ConceptPanel({ concept, active, needsSiteReview, onSelect }: {
@@ -264,7 +269,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
   const waterNearby = evaluation?.siteReview.waterNearby ?? false;
   const mapCoverage = evaluation?.siteReview.mapCoverage;
-  const needsSiteReview = waterOverlapArea > 0 || waterNearby || mapCoverage === 'outside' || mapCoverage === 'partial';
+  const needsParcelReview = waterOverlapArea > 0 || waterNearby || mapCoverage === 'outside' || mapCoverage === 'partial';
+  const needsSiteReview = needsParcelReview || hasRoadContinuationReview(concept);
   const filedOutline = isFiledParcel(scenario.parcel);
   const filedRoad = !draft && filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
   const outsideZone = evaluation?.status === 'outside-zone';
@@ -570,7 +576,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             failureFeedback={failureFeedback} drawing={draft !== null}
             onSelect={selectRule} onBasis={setRuleBasis} />
           {allowance && evaluation?.explanation && evaluation.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label="Modeled study volume at the selected height">
-            <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example study volume'}</h3><p>{format.format(allowance.height)} m high, {allowance.limitingRule} governs footprint</p></div>
+            <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example study volume'}</h3><p>{formatStudyHeight(allowance.height)} high, {allowance.limitingRule} governs footprint</p></div>
             <dl>
               <div><dt>Floor plate</dt><dd>{fixed.format(allowance.footprintArea)} m²</dd></div>
               <div><dt>Gross floor area</dt><dd>{fixed.format(allowance.floorArea)} m²</dd></div>
@@ -635,7 +641,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           </section>
       <section id="concepts" className="concept-section panel-section" aria-labelledby="concepts-title" aria-busy={pending} tabIndex={-1}>
         <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
-        {evaluation?.concepts.length ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={concept?.id === item.id} needsSiteReview={needsSiteReview} onSelect={() => {
+        {evaluation?.concepts.length ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={concept?.id === item.id}
+          needsSiteReview={needsParcelReview || hasRoadContinuationReview(item)} onSelect={() => {
           setActive(item.id);
           viewer.current?.focus({ preventScroll: true });
           setSheetExpanded(false);

@@ -72,6 +72,7 @@ export interface RuleReading {
   limit: number | null;
   used: number | null;
   margin: number | null;
+  notes?: string[];
 }
 
 export interface RuleResult {

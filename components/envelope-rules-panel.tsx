@@ -90,6 +90,7 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
               <dt>Footprint cap from this rule</dt><dd>{detailNumber.format(active.result.footprintLimit)} m²</dd>
             </div>}
           </dl>
+          {reading.notes?.map((note) => <p key={note} className="rule-detail-note">{note}</p>)}
           {selected === 'street-height' && <p className="rule-detail-note">The plane rises 2 m per metre from the modeled opposite road edge.{concept && ' The vertical line marks clearance above the nearest roof point.'}</p>}
           {selected === 'planting' && <p className="rule-detail-note">The highlight shows unpaved open ground. At least half the open ground must be plantable.</p>}
           {selected === 'open-space' && openSpaceTests && <OpenSpaceBreakdown tests={openSpaceTests} />}
