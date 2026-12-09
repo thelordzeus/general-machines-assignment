@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
-import { initialScenario, site, sources } from '@/lib/site';
+import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
 import { EnvelopeRulesPanel } from './envelope-rules-panel';
 import { PlanView } from './plan-view';
@@ -242,7 +242,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
   const mapCoverage = evaluation?.siteReview.mapCoverage;
   const needsSiteReview = waterOverlapArea > 0 || mapCoverage === 'outside' || mapCoverage === 'partial';
-  const filedOutline = scenario.parcel === initialScenario.parcel;
+  const filedOutline = isFiledParcel(scenario.parcel);
   const filedRoad = !draft && filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
   const outsideZone = evaluation?.status === 'outside-zone';
   const zoneApplies = evaluation && !outsideZone;

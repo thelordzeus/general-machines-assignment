@@ -197,6 +197,29 @@ test('an outside-zone plot keeps a truthful badge during overlapping evaluations
   await expect(page.locator('.concept-card, .allowance-summary, .setback-outline')).toHaveCount(0);
 });
 
+test('restoring the filed corners restores the confirmed road width', async ({ page }) => {
+  const width = page.locator('.site-metrics > div').filter({ hasText: /road width|public ROW/i });
+  await expect(width.locator('dt')).toHaveText('Confirmed public ROW');
+  await page.getByRole('button', { name: 'Edit plot' }).click();
+  await page.getByLabel('Corner', { exact: true }).selectOption({ label: '1' });
+
+  const inserted = page.waitForResponse(isEvaluation);
+  await page.getByRole('button', { name: 'Insert a plot corner' }).click();
+  const insertedResponse = await inserted;
+  expect((await insertedResponse.json()).mode).toBe('scenario');
+  await expect(width.locator('dt')).toHaveText('Assumed road width');
+
+  const restored = page.waitForResponse(isEvaluation);
+  await page.getByRole('button', { name: 'Remove selected plot corner' }).click();
+  const restoredResponse = await restored;
+  expect(restoredResponse.request().postDataJSON()).toMatchObject({ frontage: 0, roadWidth: 6 });
+  expect((await restoredResponse.json()).mode).toBe('filed');
+  await expect(width.locator('dt')).toHaveText('Confirmed public ROW');
+  await expect(width.locator('dd')).toHaveText('6.00 m');
+  await expect(page.getByText('Deed 3128', { exact: true })).toBeVisible();
+  await expect(page.getByText('Confirmed frontage', { exact: true })).toBeVisible();
+});
+
 test('the road metric uses assumptions for a changed frontage and a new pond plot', async ({ page }) => {
   const width = page.locator('.site-metrics > div').filter({ hasText: /road width|public ROW/i });
   await expect(width.locator('dt')).toHaveText('Confirmed public ROW');
@@ -205,7 +228,9 @@ test('the road metric uses assumptions for a changed frontage and a new pond plo
   await page.getByRole('link', { name: 'Inputs', exact: true }).click();
   const changed = page.waitForResponse(isEvaluation);
   await page.getByLabel('Frontage edge').selectOption('1');
-  expect((await changed).request().postDataJSON().frontage).toBe(1);
+  const changedResponse = await changed;
+  expect(changedResponse.request().postDataJSON().frontage).toBe(1);
+  expect((await changedResponse.json()).mode).toBe('scenario');
   await expect.soft(width.locator('dt')).toHaveText('Assumed road width');
   await expect(width.locator('dd')).toHaveText('6.00 m');
 
@@ -218,6 +243,7 @@ test('the road metric uses assumptions for a changed frontage and a new pond plo
   await page.getByRole('button', { name: 'Finish outline' }).click();
   const response = await pond;
   expect(response.request().postDataJSON().parcel).toEqual([[-37.99, -78.04], [-11.9, -78.04], [-11.9, -103.1], [-37.99, -103.1]]);
+  expect((await response.json()).mode).toBe('scenario');
   await expect(page.locator('.viewer-status-copy')).toContainText('BMA water covers 653.8 m² of this plot');
   await expect(page.getByText('Reference deed 3128', { exact: true })).toBeVisible();
   await expect.soft(width.locator('dt')).toHaveText('Assumed road width');
