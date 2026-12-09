@@ -280,3 +280,177 @@ test('the road metric uses assumptions for a changed frontage and a new pond plo
   await expect(width.locator('dt')).toHaveText('Confirmed public ROW');
   await expect(page.locator('.viewer-status-copy')).toContainText(/2 fitting concepts|Site review required/);
 });
+
+test.describe('expanded portrait plan gestures', () => {
+  test.use({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+
+  const pending = (page) => page.locator('.viewer-status-copy').getByText('Updating the model…', { exact: true });
+  const warning = (page) => page.locator('.viewer-status-copy').getByText('This height or storey count is outside the supported residential profile.');
+
+  test.beforeEach(async ({ page }) => {
+    await page.getByRole('button', { name: 'Edit plot' }).tap();
+    await page.getByRole('link', { name: 'Inputs', exact: true }).tap();
+    await expect(page.getByRole('button', { name: 'Collapse project details' })).toBeVisible();
+  });
+
+  async function setHouseHeight(page, storeys) {
+    await page.getByLabel('Residential use').selectOption('house');
+    await page.getByLabel('Storeys').selectOption(String(storeys));
+    const updated = page.waitForResponse((response) => {
+      if (!isEvaluation(response)) return false;
+      const input = response.request().postDataJSON();
+      return input.use === 'house' && input.storeys === storeys && input.floorHeight === 4.5;
+    });
+    await page.getByLabel('Floor-to-floor').fill('4.5');
+    const { status } = await (await updated).json();
+    await expect(pending(page)).toBeHidden();
+    return status;
+  }
+
+  async function holdEvaluation(page, options) {
+    const evaluation = Promise.withResolvers();
+    await page.route(evaluateRoute, async (route) => {
+      await evaluation.promise;
+      await route.continue();
+    }, options);
+    return evaluation.resolve;
+  }
+
+  function readPlan(plan) {
+    return plan.evaluate(async (node) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const { x, y, width, height } = node.getBoundingClientRect();
+      const view = node.viewBox.baseVal;
+      return { bounds: { x, y, width, height }, centerX: view.x + view.width / 2 };
+    });
+  }
+
+  test('a horizontal corner drag keeps its northing while the warning changes', async ({ page, context }) => {
+    expect(await setHouseHeight(page, 2)).toBe('outside-profile');
+    await expect(warning(page)).toBeVisible();
+    const plan = page.getByRole('group', { name: 'Editable site plan in metres' });
+    await readPlan(plan);
+    const corner = page.getByRole('button', { name: 'Plot corner 1', exact: true });
+    const { x, y } = await corner.evaluate((node) => {
+      const center = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+      return { x: center.x, y: center.y };
+    });
+    const initialY = await corner.getAttribute('cy');
+    const releaseEvaluation = await holdEvaluation(page);
+    try {
+      const touch = await context.newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      const { bounds: lockedBounds } = await readPlan(plan);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 5, y }] });
+      await expect(pending(page)).toBeVisible();
+      await readPlan(plan);
+      const firstX = await corner.getAttribute('cx');
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 10, y }] });
+      const moved = await readPlan(plan);
+      expect(await corner.getAttribute('cx')).not.toBe(firstX);
+      expect(await corner.getAttribute('cy')).toBe(initialY);
+      expect(moved.bounds).toEqual(lockedBounds);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect.poll(async () => (await readPlan(plan)).bounds.height).toBeGreaterThan(lockedBounds.height);
+    } finally {
+      releaseEvaluation();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+  });
+
+  for (const end of ['touchEnd', 'touchCancel', 'lostpointercapture']) {
+    test(`a pan keeps its scale as a warning arrives and releases the layout on ${end}`, async ({ page, context }) => {
+      expect(await setHouseHeight(page, 1)).not.toBe('outside-profile');
+      const releaseEvaluation = await holdEvaluation(page, { times: 1 });
+      try {
+        await page.getByLabel('Storeys').selectOption('2');
+        await expect(pending(page)).toBeVisible();
+        const plan = page.getByRole('group', { name: 'Editable site plan in metres' });
+        const before = await readPlan(plan);
+        const x = before.bounds.x + 24;
+        const y = before.bounds.y + before.bounds.height / 2;
+        if (end === 'lostpointercapture') {
+          await plan.evaluate((node) => {
+            node.addEventListener('gotpointercapture', (event) => {
+              node.dataset.panPointerId = String(event.pointerId);
+            }, { once: true });
+          });
+        }
+        const touch = await context.newCDPSession(page);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 12, y }] });
+        const first = await readPlan(plan);
+        const firstStep = before.centerX - first.centerX;
+        expect(firstStep).toBeGreaterThan(0);
+
+        releaseEvaluation();
+        await expect(warning(page)).toBeVisible();
+        await readPlan(plan);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 24, y }] });
+        const second = await readPlan(plan);
+        expect(first.centerX - second.centerX).toBeCloseTo(firstStep, 2);
+        expect(second.bounds).toEqual(first.bounds);
+
+        if (end === 'lostpointercapture') {
+          await plan.evaluate((node) => {
+            const id = Number(node.dataset.panPointerId);
+            if (!node.hasPointerCapture(id)) throw new Error('The pan did not capture the pointer');
+            node.releasePointerCapture(id);
+          });
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 30, y }] });
+          expect((await readPlan(plan)).centerX).toBeCloseTo(second.centerX, 2);
+        } else {
+          await touch.send('Input.dispatchTouchEvent', { type: end, touchPoints: [] });
+        }
+        await expect.poll(async () => (await readPlan(plan)).bounds.height).toBeLessThan(first.bounds.height);
+        if (end === 'lostpointercapture') await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } finally {
+        releaseEvaluation();
+        await page.unrouteAll({ behavior: 'wait' });
+      }
+    });
+  }
+});
+
+test.describe('portrait draft taps', () => {
+  test.use({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+
+  test('a crosshair tap uses the held plan when neighborhood loading fails', async ({ page, context }) => {
+    await page.goto('about:blank');
+    const neighborhood = Promise.withResolvers();
+    await page.route('**/maps/soi-62-neighborhood.json', async (route) => {
+      await neighborhood.promise;
+      await route.abort('failed');
+    }, { times: 1 });
+    try {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Draw plot' }).tap();
+      const plan = page.getByRole('group', { name: 'Draw a plot on the map' });
+      const tap = await plan.evaluate(async (node) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const { x, y, width, height } = node.viewBox.baseVal;
+        const matrix = node.getScreenCTM();
+        const center = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(matrix);
+        const screen = { x: Math.round(center.x), y: Math.round(center.y) };
+        const expected = new DOMPoint(screen.x, screen.y).matrixTransform(matrix.inverse());
+        return { screen, expected: [expected.x, expected.y], top: node.getBoundingClientRect().top };
+      });
+      const touch = await context.newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [tap.screen] });
+      neighborhood.resolve();
+      await expect(page.getByText('Wider neighborhood unavailable. Plan and 3D show the smaller site extract.')).toBeVisible();
+      await expect.poll(() => plan.evaluate((node) => Number.parseFloat(getComputedStyle(node).getPropertyValue('--plan-top')))).toBeGreaterThan(tap.top);
+      expect(await plan.evaluate((node) => node.getBoundingClientRect().top)).toBe(tap.top);
+
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(page.getByText('Drawing · 1 corners', { exact: true })).toBeVisible();
+      const [x, y] = (await plan.locator(':scope > g:last-of-type > polyline').getAttribute('points')).split(',').map(Number);
+      expect(x).toBeCloseTo(tap.expected[0], 1);
+      expect(y).toBeCloseTo(tap.expected[1], 1);
+      await expect.poll(() => plan.evaluate((node) => node.getBoundingClientRect().top)).toBeGreaterThan(tap.top);
+    } finally {
+      neighborhood.resolve();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+  });
+});
