@@ -722,6 +722,8 @@ test('View limits reveals the selected no-fit Condo limits and reason', async ({
   await page.setViewportSize({ width: 1280, height: 720 });
   const { tallerCondo } = await drawReviewPlot(page, noFitWarningParcel);
   expect(tallerCondo.status).toBe('no-fit');
+  expect(tallerCondo.explanation.selectedHeight).toBe(22.95);
+  expect(tallerCondo.heightLimit).toBe(22.99);
 
   const concepts = page.getByRole('link', { name: 'Concepts', exact: true });
   const condo = page.locator('[data-concept="taller-condo"]');
@@ -731,6 +733,8 @@ test('View limits reveals the selected no-fit Condo limits and reason', async ({
   await condo.getByRole('button', { name: 'View limits', exact: true }).click();
   await expect(heading).toBeInViewport();
   await expect(limits.getByText('Modeled height ceiling', { exact: true })).toBeInViewport();
+  await expect(limits.locator('dl > div').filter({ hasText: 'Modeled height ceiling' }).locator('dd')).toHaveText('22.99 m');
+  await expect(limits.locator('.allowance-heading p')).toHaveText('At the selected height of 22.95 m');
   await expect(limits.getByText(tallerCondo.message, { exact: false })).toBeInViewport();
   await expect(page.getByRole('heading', { name: 'Sources and survey status' })).not.toBeInViewport();
   await expect(page.getByRole('region', { name: 'Site model', exact: true })).toBeFocused();

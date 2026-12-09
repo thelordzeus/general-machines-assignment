@@ -649,7 +649,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           {showEnvelope && evaluation?.status === 'no-fit' && evaluation.explanation && evaluation.frontSetback !== null && evaluation.privateSetback !== null && evaluation.heightLimit !== null &&
             <section id="setback-height-limits" className="allowance-summary" aria-label="Setback and height limits" tabIndex={-1}
               aria-describedby={condoNoFitReason ? 'setback-height-limits-reason' : undefined}>
-              <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {format.format(evaluation.explanation.selectedHeight)} m</p></div>
+              <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {formatStudyHeight(evaluation.explanation.selectedHeight)}</p></div>
               <dl>
                 <div><dt>Setback and height area</dt><dd>{format.format(evaluation.explanation.geometricArea)} m²</dd></div>
                 <div><dt>Modeled height ceiling</dt><dd>{fixed.format(evaluation.heightLimit)} m</dd></div>
