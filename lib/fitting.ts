@@ -97,9 +97,10 @@ export function* parkingLayouts(plot: Region, street: Ring, units: number): Gene
   // Try parcel-aligned aisle edges as well as regularly spaced offsets. A
   // narrow, offset passage can fall between the regular samples.
   const alignedOffsets = vertices.flatMap(([x]) => [x, x - aisleWidth]).filter((x) => x > 0 && x < end);
-  const preferred = [units, 0, Math.ceil(units / 2), Math.floor(units / 2)];
-  const arrangements = [...new Set([...preferred, ...Array.from({ length: units + 1 }, (_, left) => left)])]
-    .map((left) => [left, units - left]);
+  // Prefer single rows, then try splits from most to least balanced.
+  const splitCounts = Array.from({ length: units - 1 }, (_, index) => index + 1);
+  splitCounts.sort((a, b) => Math.abs(units - 2 * a) - Math.abs(units - 2 * b) || b - a);
+  const leftCounts = [units, 0, ...splitCounts];
 
   for (const x of new Set([...offsets, ...alignedOffsets])) {
     const opening = frontageOpening(street, x, x + aisleWidth);
@@ -110,7 +111,8 @@ export function* parkingLayouts(plot: Region, street: Ring, units: number): Gene
     const leftClear = clearDepths(plot, x - bayDepth, x, initialBayDepth, lastBay);
     const rightClear = clearDepths(plot, x + aisleWidth, x + aisleWidth + bayDepth, initialBayDepth, lastBay);
 
-    for (const [left, right] of arrangements) {
+    for (const left of leftCounts) {
+      const right = units - left;
       const leftStart = rowStart(leftClear, left);
       const rightStart = rowStart(rightClear, right);
       if (leftStart === undefined || rightStart === undefined) continue;
@@ -135,7 +137,7 @@ type Box = ReturnType<typeof bounds>;
 
 // A scanline histogram finds large interior boxes with bounded work even on
 // concave plots. The exact polygon check below certifies each proposed plate.
-function interiorBoxes(region: Region, minimum: number): Box[] {
+function interiorBoxes(region: Region, minimum: number, cellInset: number): Box[] {
   const rings = region.flat();
   if (!rings.length) return [];
   const { left, right, bottom, top } = bounds(rings.flat());
@@ -179,8 +181,8 @@ function interiorBoxes(region: Region, minimum: number): Box[] {
         const bar = stack.pop()!;
         start = bar.start;
         const box = {
-          left: left + (start + 0.4) * dx, right: left + (column - 0.4) * dx,
-          bottom: bottom + (row + 1 - bar.height + 0.4) * dy, top: bottom + (row + 0.6) * dy,
+          left: left + (start + cellInset) * dx, right: left + (column - cellInset) * dx,
+          bottom: bottom + (row + 1 - bar.height + cellInset) * dy, top: bottom + (row + 1 - cellInset) * dy,
         };
         const area = (box.right - box.left) * (box.top - box.bottom);
         if (area >= minimum && box.right - box.left >= 2.7 && box.top - box.bottom >= 2.7) candidates.push({ box, area });
@@ -213,21 +215,33 @@ function shapedPlate(box: Box, id: Concept['id'], target: number): Ring {
     [back, y + h - wing], [x + w, y + h - wing], [x + w, y + h], [x, y + h]];
 }
 
+function bestPlate(available: Region, boxes: Box[], id: Concept['id'], minimum: number, target: number) {
+  let best: Ring | null = null;
+  let bestArea = 0;
+  for (const box of boxes) {
+    const plate = shapedPlate(box, id, target);
+    const area = Math.abs(signedArea(plate));
+    if (area < minimum || area <= bestArea || !contains(available, plate)) continue;
+    best = plate;
+    bestArea = area;
+    if (area >= target - 0.01) break;
+  }
+  return best;
+}
+
 export function fitPlates(available: Region, minimum: number, maximum: number, scale: number) {
   if (maximum < minimum) return [];
-  const boxes = interiorBoxes(available, minimum);
+  // Keep the usual inset first. Full cells recover tight rectangles, and a
+  // light inset can fit where a taper crosses the edges of those cells.
+  const cellInsets = [0.4, 0, 0.08];
+  const boxesByInset: Box[][] = [];
   return designs.flatMap((design) => {
     const target = Math.min(maximum, Math.max(minimum + 0.02, Math.abs(signedArea(design.footprint)) * scale ** 2));
-    let best: Ring | null = null;
-    let bestArea = 0;
-    for (const box of boxes) {
-      const plate = shapedPlate(box, design.id, target);
-      const area = Math.abs(signedArea(plate));
-      if (area < minimum || area <= bestArea || !contains(available, plate)) continue;
-      best = plate;
-      bestArea = area;
-      if (area >= target - 0.01) break;
+    for (const [index, inset] of cellInsets.entries()) {
+      const boxes = boxesByInset[index] ??= interiorBoxes(available, minimum, inset);
+      const footprint = bestPlate(available, boxes, design.id, minimum, target);
+      if (footprint) return [{ design, footprint }];
     }
-    return best ? [{ design, footprint: best }] : [];
+    return [];
   });
 }

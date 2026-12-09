@@ -281,7 +281,7 @@ export function evaluate(input: Scenario): Evaluation {
   explanation.rules['open-space'].sources = openSpaceTests(plotArea, 0, storeys).map((test) => test.source);
   const result: Evaluation = {
     ...base, maxFloorArea, profileFloorArea, openSpaceCoverageLimit, frontSetback, privateSetback, heightLimit,
-    setbackRegion: buildGround, buildableArea: null, explanation,
+    setbackRegion: buildGround, buildableArea: geometricArea > 0 ? null : 0, explanation,
   };
 
   if (geometricArea < areaTolerance) {
@@ -520,11 +520,11 @@ export function evaluate(input: Scenario): Evaluation {
       ? 'One concept fits. A second fitting layout could not be found for these inputs.'
       : apartments
         ? 'No concept was found with a fitting plate and a continuous 6 m parking aisle at this frontage.'
-        : 'No detached-house concept fits this outline and height.'
+        : 'No detached-house concept was found for this outline and height.'
     : undefined;
   return {
     ...result, status: first ? 'ready' : 'no-fit', message, concepts: fitted,
-    buildableArea: first?.footprintArea ?? null,
+    buildableArea: first?.footprintArea ?? result.buildableArea,
     envelope: first ? [{ region: first.region, roof: 'scope', height: first.height }] : [],
   };
 }
