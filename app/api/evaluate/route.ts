@@ -1,4 +1,5 @@
-import { evaluate, scenarioSchema } from '@/lib/zoning';
+import { evaluateInWorker } from '@/lib/evaluate-in-worker';
+import { scenarioSchema } from '@/lib/zoning';
 
 export const runtime = 'nodejs';
 
@@ -16,9 +17,9 @@ export async function POST(request: Request) {
   }
 
   try {
-    return Response.json(evaluate(scenario.data));
+    return Response.json(await evaluateInWorker(scenario.data, request.signal));
   } catch (error) {
-    console.error('Scenario evaluation failed', error);
+    if (!request.signal.aborted) console.error('Scenario evaluation failed', error);
     return Response.json({ error: 'The geometry solver could not finish. The outline is still editable.' }, { status: 500 });
   }
 }

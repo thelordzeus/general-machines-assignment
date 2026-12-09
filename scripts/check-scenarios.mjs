@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import clipping from 'clipper-lib';
 
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:3000';
@@ -846,12 +847,32 @@ for (const [name, parcel] of [
   });
 }
 
-await scenario('Supported 256-corner parcel recalculates all three alternatives', complexCondoLot, {}, (result, input) => {
+const complexEvaluation = scenario('Supported 256-corner parcel recalculates all three alternatives', complexCondoLot, {}, (result, input) => {
   assert.equal(input.parcel.length, 256);
   verifyFits(result, input);
   const condo = verifyFlagLotFrontage(result, input);
   assert.equal(condo.storeys, 8);
 });
+
+async function verifyConcurrentRequests() {
+  // Give the complex POST a head start before probing the same server.
+  await delay(65);
+  const start = performance.now();
+  const health = fetch(new URL('/api/health', endpoint), { signal: AbortSignal.timeout(10_000) }).then(async (response) => {
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { status: 'ok' });
+  });
+  const filed = scenario('Filed evaluation during 256-corner evaluation', filedDeed, {}, (result) => {
+    assert.deepEqual(result, filedRules);
+  });
+  await Promise.all([health, filed]);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 500, `Health and filed evaluation took ${Math.round(elapsed)} ms during the 256-corner evaluation`);
+}
+
+// A local budget measures server scheduling independently of deployment latency.
+const localServer = ['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostname);
+await Promise.all([complexEvaluation, localServer ? verifyConcurrentRequests() : Promise.resolve()]);
 
 for (const [index, parcel] of mirroredCondoLots.entries()) {
   const restored = await scenario(`Taller Condo finds the previously missed layout on flag lot ${index + 1}`, parcel, {}, verifyFlagLotFrontage);
