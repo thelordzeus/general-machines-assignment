@@ -1,14 +1,13 @@
 import type { Ring, Scenario } from './types';
 
-const eia = 'https://eia.onep.go.th/services/web//doc/download-eia?id=8980';
 const bma = 'https://cpudgiapp.bangkok.go.th/arcgis/rest/services';
 const bangkokPlan = '/sources/bangkok-plan-2013.pdf';
 const bangkokOrdinance = '/sources/bangkok-building-ordinance-2001.pdf';
 export const sources = {
-  area: `${eia}#page=1298`,
-  road: `${eia}#page=1316`,
-  zoning: `${eia}#page=1321`,
-  plan: 'https://eia.onep.go.th/services/web//doc/download-eia-method?id=8980#page=131',
+  area: '/sources/onep-8980-land-office.pdf',
+  road: '/sources/onep-8980-frontage.pdf',
+  zoning: '/sources/onep-8980-planning.pdf',
+  plan: '/sources/onep-8980-site-plan.pdf',
   filing: 'https://eia.onep.go.th/eia/detail?id=8980',
   roadInventory: `${bma}/ROAD/ROAD_BMA/FeatureServer/1/query?objectIds=9082&outFields=ROAD_NAME%2CROAD_WIDTH%2CSURFACE_WIDTH&returnGeometry=false&f=pjson`,
   zoneGeometry: `${bma}/GI_Platform/BMAGI_Planing/MapServer/1/query?objectIds=337&outFields=OBJECTID%2CLUP_SUBZON&outSR=4326&f=geojson`,

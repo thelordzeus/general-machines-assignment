@@ -44,7 +44,7 @@ svg { flex-shrink: 0; }
   backdrop-filter: blur(16px) saturate(135%);
   box-shadow: 0 6px 18px #0f202a38;
 }
-.map-top { position: absolute; z-index: 1; top: var(--edge); left: var(--edge); right: calc(var(--map-right) + var(--edge)); display: grid; justify-items: start; gap: 8px; pointer-events: none; }
+.map-top { position: absolute; z-index: 1; top: var(--edge); left: var(--edge); right: calc(var(--map-right) + var(--edge)); display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; pointer-events: none; }
 .map-top > *, .map-bottom > footer { pointer-events: auto; }
 .map-brand { display: inline-flex; gap: 9px; align-items: center; border-radius: 13px; padding: 6px 12px 6px 6px; font-size: 14px; font-weight: 630; letter-spacing: -.026em; }
 .brand-mark { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 8px; color: #102d30; background: #a2ded4; }
@@ -60,12 +60,13 @@ svg { flex-shrink: 0; }
 .viewer-status p, .explore-caption span { font-size: 11px; color: #c4d9db; }
 .viewer-status.viewer-warning { background: #322820ef; border-color: #e3b87678; color: #ffe9c7; }
 .viewer-status.viewer-warning p { color: #f6e5ca; }
-.draw-actions { display: flex; align-items: center; gap: 5px; }
+.map-top.is-drawing > .viewer-status { pointer-events: none; }
+.draw-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .draw-actions .finish-draw { color: #164638; background: #d9ede6; }
 .draw-actions .cancel-draw { color: #eef8f7; background: #d8eeed15; border-color: #b7d1d45c; }
 .draw-actions .cancel-draw:hover { color: #f6fbfb; background: #d8eeed2b; border-color: #b7d1d489; }
 .draw-actions .cancel-draw:focus-visible { outline-color: #a2ded4; }
-.draw-actions button { min-height: 34px; }
+.draw-actions button { min-height: 34px; pointer-events: auto; }
 
 .map-bottom { position: absolute; z-index: 1; left: var(--edge); bottom: calc(var(--map-bottom) + var(--edge)); max-width: min(610px, calc(100% - var(--map-right) - 90px)); display: grid; justify-items: start; gap: 5px; pointer-events: none; }
 .scene-label { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 8px; font-size: 11px; font-weight: 610; }
@@ -351,6 +352,7 @@ svg { flex-shrink: 0; }
 @media (max-height: 540px) and (max-width: 960px) and (orientation: landscape) {
   .project-panel { left: auto; width: min(390px, 54vw); max-height: 92dvh; }
   .map-bottom { max-width: calc(100% - var(--map-right) - 76px); }
+  .map-top.is-drawing :is(.map-brand, .map-toolbar) { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

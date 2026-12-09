@@ -373,7 +373,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         {view === 'plan' && <div className="north-mark" aria-label="North up"><span>N</span><ArrowUp /></div>}
       </div>
 
-      <div className="map-top">
+      <div className={draft ? 'map-top is-drawing' : 'map-top'}>
         <a className="map-brand map-glass" href="/" aria-label="Bangkok Envelope home"><span className="brand-mark"><Layers3 /></span><span>Bangkok Envelope</span></a>
         <div className="map-toolbar map-glass" role="group" aria-label="Site view">
           {exploring ? <button type="button" className="return-site" onClick={toggleExplore}><Crosshair /> Back to site</button> : <>
@@ -556,6 +556,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <a href={sources.planningLaw} target="_blank" rel="noreferrer">2013 Bangkok plan, §14 <ArrowUpRight /></a>
           <a href={sources.buildingLaw} target="_blank" rel="noreferrer">Bangkok building ordinance <ArrowUpRight /></a>
           <a href={sources.nationalLaw} target="_blank" rel="noreferrer">Ministerial Regulation 55 <ArrowUpRight /></a>
+          <a href={sources.filing} target="_blank" rel="noreferrer">Full ONEP filing <ArrowUpRight /></a>
         </div>
         <div id="study-scope" className="study-scope">
           <h3>Modeled residential study scope</h3>
