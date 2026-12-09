@@ -1,5 +1,5 @@
 import { sources } from './site';
-import type { EnvelopeRuleId, FootprintRuleId, RuleStatus } from './types';
+import type { EnvelopeRuleId, FootprintRuleId, RuleStatus, SourceReference } from './types';
 
 export const footprintRuleIds: FootprintRuleId[] = ['layout', 'far', 'open-space', 'planting', 'study-limit'];
 export const envelopeRuleIds: EnvelopeRuleId[] = [
@@ -21,13 +21,19 @@ interface RuleDetails {
   usedLabel: string;
   source: string;
   sourceLabel: string;
+  sources?: SourceReference[];
   highlight: string;
 }
 
 export const envelopeRules: Record<EnvelopeRuleId, RuleDetails> = {
   'street-setback': {
     name: 'Street setback', shortName: 'Street setback', unit: 'm', limitLabel: 'Minimum setback', usedLabel: 'Clearance provided',
-    source: sources.streetSetbackLaw, sourceLabel: 'Bangkok ordinance §50', highlight: 'Street setback strip',
+    source: sources.nationalStreetLaw, sourceLabel: 'Ministerial Regulation 55 §41', highlight: 'Street setback strip',
+    sources: [
+      { label: 'Ministerial Regulation 55 §41', href: sources.nationalStreetLaw },
+      { label: 'Bangkok ordinance §50', href: sources.streetSetbackLaw },
+      { label: 'Bangkok ordinance §55', href: sources.sideLaw },
+    ],
   },
   'private-setback': {
     name: 'Private-edge setbacks', shortName: 'Private edges', unit: 'm', limitLabel: 'Minimum setback', usedLabel: 'Closest clearance',
@@ -44,6 +50,11 @@ export const envelopeRules: Record<EnvelopeRuleId, RuleDetails> = {
   'open-space': {
     name: 'Open space', shortName: 'Open space', unit: 'm²', limitLabel: 'Open ground required', usedLabel: 'Open ground provided',
     source: sources.openSpaceLaw, sourceLabel: 'Bangkok ordinance §52', highlight: 'Open ground',
+    sources: [
+      { label: 'Bangkok ordinance §52', href: sources.openSpaceLaw },
+      { label: '2013 Bangkok plan §14 (6% GFA)', href: sources.planningRatios },
+      { label: 'Ministerial Regulation 55 §33', href: sources.nationalOpenSpaceLaw },
+    ],
   },
   planting: {
     name: 'Permeable planting', shortName: 'Planting', unit: 'm²', limitLabel: 'Planting required', usedLabel: 'Plantable ground provided',

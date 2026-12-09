@@ -5,6 +5,7 @@ import clipping from 'clipper-lib';
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:3000';
 const endpoint = new URL('/api/evaluate', baseUrl);
 const common = { frontage: 0, roadWidth: 6, use: 'apartments', storeys: 3, floorHeight: 3.6, scale: 1 };
+const house = { use: 'house', storeys: 2, floorHeight: 3.3 };
 const rectangle = [[-42, 0], [42, 0], [42, -64], [-42, -64]];
 const splitFrontage = [...Array.from({ length: 22 }, (_, i) => [-42 + i * 4, 0]), [42, -64], [-42, -64]];
 const bentFrontage = [[-42, 0], [-38, 0], [-4, -8], [42, -8], [42, -64], [-42, -64]];
@@ -17,8 +18,6 @@ const diagonalBend = [[-42, 0], [-38, 0], [-34, -0.12], [42, -2.4], [42, -64], [
 const narrowEntrance = [[-4, 0], [4, 0], [4, -10], [42, -10], [42, -58], [-42, -58], [-42, -10], [-4, -10]];
 const offsetEntrance = [[-4, 0], [4, 0], [4, -3], [3.5, -3], [3.5, -11], [42, -11], [42, -60],
   [-42, -60], [-42, -11], [-2.5, -11], [-2.5, -3], [-4, -3]];
-const asymmetricParking = [[-10, 0], [-4, 0], [-4, -2], [25, -2], [25, -34], [-4, -34],
-  [-4, -10], [-10, -10], [-10, -5.5], [-15, -5.5], [-15, -2], [-10, -2]];
 // Deed 3128 shifted 70 m east in the app's local grid.
 const shiftedDeed = [[28.065, 0], [111.935, 0], [109.95, -20.24616036], [108.96, -33.72666955],
   [107.8, -48.06050411], [106.62, -63.99940306], [97.5, -64.58860391], [80.8, -65.37081884],
@@ -81,6 +80,9 @@ async function scenario(name, parcel, edits, assertResult, expectedHttp = 200) {
 
 function verifyFits(result, input, expectedDesigns = ['courtyard', 'garden']) {
   assert.equal(result.status, 'ready');
+  assert.equal(result.fullAllowance.status, 'unresolved');
+  assert.equal(result.fullAllowance.floorArea, null);
+  assert.equal(result.fullAllowance.height, null);
   assert.deepEqual(result.concepts.map(({ id }) => id), expectedDesigns);
   assert.ok(Math.abs(result.openSpaceCoverageLimit - result.area * 0.7) < tolerance);
   const plot = [[input.parcel]];
@@ -103,7 +105,24 @@ function verifyFits(result, input, expectedDesigns = ['courtyard', 'garden']) {
     assert.ok(overlap(mass.planting, [...mass.region, ...concept.paving]) < tolerance);
     assert.ok(Math.abs(result.area - mass.footprintArea - mass.openArea) < tolerance);
     assert.ok(concept.checks.some(({ id, status }) => id === 'survey' && status === 'review'));
+    assert.ok(concept.checks.some(({ id, status }) => id === 'full-allowance' && status === 'review'));
     assert.ok(concept.checks.every(({ status }) => status !== 'fail'));
+    for (const [tests, plate, gfa] of [
+      [concept.openSpaceTests, concept.footprintArea, concept.floorArea],
+      [mass.openSpaceTests, mass.footprintArea, mass.floorArea],
+    ]) {
+      assert.deepEqual(tests.map(({ id }) => id), ['lot', 'gfa', 'largest-floor']);
+      const required = [result.area * 0.3, gfa * 0.06, plate * 0.3];
+      for (const [index, test] of tests.entries()) {
+        closeTo(test.requiredArea, required[index], `Open-space ${test.id} calculation`);
+        closeTo(test.requiredArea, test.ratio * test.basisArea, `Open-space ${test.id} basis`);
+        assert.equal(test.governs, Math.max(...required) - required[index] <= 0.005);
+        assert.ok(test.source.href && test.source.label, 'Each open-space calculation has a source');
+      }
+      assert.match(tests[0].source.href, /bangkok-building-ordinance-2001\.pdf#page=15$/);
+      assert.match(tests[1].source.href, /bangkok-plan-2013\.pdf#page=29$/);
+      assert.match(tests[2].source.href, /1792382006_7336\.pdf#page=6$/);
+    }
     const [x0, y0] = result.road.near[0];
     const [nx, ny] = result.road.inward;
     for (const [x, y] of mass.region.flat(2)) {
@@ -232,11 +251,71 @@ function verifyAsymmetricParking(result, input, expectedLeft) {
   }
 }
 
-await scenario('Asymmetric parking with a 1+2 split', asymmetricParking, {},
-  (result, input) => verifyAsymmetricParking(result, input, 1));
-await scenario('Mirrored asymmetric parking with a 2+1 split', asymmetricParking.map(([x, y]) => [-x, y]), {},
-  (result, input) => verifyAsymmetricParking(result, input, 2));
+const asymmetricParking = [[-10, 0], [-4, 0], [-4, -2], [25, -2], [25, -34], [-4, -34],
+  [-4, -10], [-10, -10], [-10, -5.5], [-15, -5.5], [-15, -2], [-10, -2]];
+for (const mirror of [1, -1]) {
+  await scenario(`Asymmetric parking with ${mirror === 1 ? 'one left and two right' : 'two left and one right'} bays`,
+    asymmetricParking.map(([x, y]) => [x * mirror, y]), {}, (result, input) => {
+      verifyAsymmetricParking(result, input, mirror === 1 ? 1 : 2);
+      closeTo(result.area, 1_005.5, 'Mirroring preserves the plot area');
+      for (const { accessLane, parking, units } of result.concepts) {
+        assert.equal(units, 3);
+        const laneLeft = Math.min(...accessLane.map(([x]) => x));
+        const leftBays = parking.filter((bay) => Math.max(...bay.map(([x]) => x)) <= laneLeft + tolerance).length;
+        assert.equal(leftBays, mirror === 1 ? 1 : 2);
+        assert.ok(parking.every((bay) => difference([[bay]], [[input.parcel]]) < tolerance));
+      }
+    });
+}
 
+function verifyHouseWitnesses(result, input, witnesses) {
+  verifyFits(result, input);
+  assert.ok(result.buildableArea > 0 && result.envelope.length > 0);
+  for (const footprint of [...witnesses, ...result.concepts.map((concept) => concept.footprint)]) {
+    assert.ok(ringArea(footprint) >= 30, 'A usable house floor plate reaches 30 m²');
+    assert.ok(difference([[footprint]], result.setbackRegion) < tolerance, 'The plate fits the exact geometric ground');
+    for (const point of footprint) {
+      const clearance = Math.min(...input.parcel.slice(1).map((start, i) =>
+        distanceToSegment(point, start, input.parcel[(i + 2) % input.parcel.length])));
+      assert.ok(clearance >= result.privateSetback - tolerance, 'Private-edge clearance is measured independently');
+    }
+  }
+}
+
+await scenario('12 by 8 m house retains the fitting courtyard', [[-6, 0], [6, 0], [6, -8], [-6, -8]], house,
+  (result, input) => {
+    verifyHouseWitnesses(result, input, [
+      [[-3.9, -5.9], [3.9, -5.9], [3.9, -4.566], [-0.468, -4.566],
+        [-0.468, -1.434], [3.9, -1.434], [3.9, -0.1], [-3.9, -0.1]],
+    ]);
+    assert.equal(result.siteReview.waterNearby, false);
+    for (const { checks } of result.concepts) {
+      assert.ok(!checks.some(({ id }) => id === 'water-overlap'), 'Distant dry ground has no water-specific claim');
+      const scope = checks.find(({ id }) => id === 'scope');
+      assert.equal(scope.source, '#study-scope');
+      assert.match(scope.requirement, /discretionary/);
+    }
+  });
+await scenario('7 by 30 m house retains both narrow fitting designs', [[-3.5, 0], [3.5, 0], [3.5, -30], [-3.5, -30]], house,
+  (result, input) => verifyHouseWitnesses(result, input, [
+    [[-1.4, -8], [1.4, -8], [1.4, -20], [-1.4, -20]],
+    [[-1.4, -25], [1.4, -25], [1.4, -20.86], [-0.168, -20.86],
+      [-0.168, -11.14], [1.4, -11.14], [1.4, -7], [-1.4, -7]],
+  ]));
+await scenario('9 by 12 m house retains the fitting courtyard', [[-4.5, 0], [4.5, 0], [4.5, -12], [-4.5, -12]], house,
+  (result, input) => verifyHouseWitnesses(result, input, [
+    [[-2.4, -9.8], [2.4, -9.8], [2.4, -7.592], [-0.288, -7.592],
+      [-0.288, -2.408], [2.4, -2.408], [2.4, -0.2], [-2.4, -0.2]],
+  ]));
+await scenario('9 by 9 m house retains a shallow courtyard and fitting bar', [[-4.5, 0], [4.5, 0], [4.5, -9], [-4.5, -9]], house, (result, input) => {
+  verifyHouseWitnesses(result, input, []);
+  const courtyard = result.concepts.find(({ id }) => id === 'courtyard').footprint;
+  assert.equal(courtyard.length, 8, 'The compact option retains its C-shaped notch');
+  const courtyardBounds = [[Math.min(...courtyard.map(([x]) => x)), Math.min(...courtyard.map(([, y]) => y))],
+    [Math.max(...courtyard.map(([x]) => x)), Math.max(...courtyard.map(([, y]) => y))]];
+  assert.ok((courtyardBounds[1][0] - courtyardBounds[0][0]) * (courtyardBounds[1][1] - courtyardBounds[0][1]) - ringArea(courtyard) > 1,
+    'The courtyard is visibly distinct from a solid bar');
+});
 await scenario('Deed 3128 shifted 70 m east', shiftedDeed, {}, (result, input) => {
   verifyFits(result, input);
   assert.equal(result.mode, 'scenario');
@@ -255,7 +334,11 @@ await scenario('Former disconnected driveway', brokenDrive, {}, (result, input) 
 });
 
 await scenario('Blocked access with no continuous 6 m route', narrowNeck, {}, (result) => {
-  verifyNoConcept(result, null);
+  assert.equal(result.status, 'no-fit');
+  assert.deepEqual(result.concepts, []);
+  assert.deepEqual(result.envelope, []);
+  assert.equal(result.buildableArea, null, 'A failed concept search does not assert zero allowable ground');
+  assert.ok(regionArea(result.setbackRegion) > 0, 'Geometric setback ground survives a failed parking search');
 });
 
 const houseInputs = { use: 'house', storeys: 2, floorHeight: 3.3 };
@@ -266,10 +349,6 @@ function verifyHouseFits(result, input, expectedDesigns) {
   for (const { footprint } of result.concepts) assert.ok(ringArea(footprint) >= 30, 'House plate reaches 30 m²');
 }
 
-for (const [width, depth, expectedDesigns] of [[7, 30], [9, 12], [9, 9, ['garden']], [12, 8]]) {
-  await scenario(`${width} × ${depth} m house`, houseParcel(width, depth), houseInputs,
-    (result, input) => verifyHouseFits(result, input, expectedDesigns));
-}
 await scenario('Rounded diagonal 7 × 30 m house', houseParcel(7, 30).map(roundedDiagonal), houseInputs, verifyHouseFits);
 
 for (const [name, width, depth] of [['Below minimum plate area', 8, 8], ['Below minimum span', 6.6, 24]]) {
@@ -294,6 +373,20 @@ await scenario('Mapped water overlap requires review', [[-52, -65], [3, -65], [3
     assert.ok(result.concepts.every(({ checks }) => checks.some(({ id, status }) => id === 'water-overlap' && status === 'review')));
   });
 
+await scenario('Nearby water without overlap requires a boundary and setback review',
+  [[-40, -57], [-10, -57], [-10, -69.7], [-40, -69.7]], house, (result, input) => {
+    verifyFits(result, input);
+    assert.equal(result.siteReview.waterOverlapArea, 0);
+    assert.equal(result.siteReview.waterNearby, true);
+    assert.ok(result.siteReview.waterDistance > 0 && result.siteReview.waterDistance <= 12);
+    for (const { checks } of result.concepts) {
+      const water = checks.find(({ id }) => id === 'water-overlap');
+      assert.equal(water.status, 'review');
+      assert.match(water.requirement, /3 m, 6 m or 12 m/);
+      assert.ok(water.sources.some(({ label, href }) => /§42/.test(label) && /#page=8$/.test(href)));
+    }
+  });
+
 await scenario('In-zone plot outside the BMA context extract', [[675, 520], [725, 520], [725, 486], [675, 486]], {}, (result, input) => {
   verifyFits(result, input);
   assert.equal(result.siteReview.mapCoverage, 'outside');
@@ -307,7 +400,11 @@ await scenario('Plot partly outside the BMA context extract', [[110, -20], [180,
 
 await scenario('Flag lot retains setback and height limits with no parking fit',
   [[-2.9, 0], [2.9, 0], [2.9, -18], [22, -18], [22, -50], [-30, -50], [-30, -18], [-2.9, -18]], {}, (result) => {
-    verifyNoConcept(result, null);
+    assert.equal(result.status, 'no-fit');
+    assert.deepEqual(result.concepts, []);
+    assert.deepEqual(result.envelope, []);
+    assert.equal(result.buildableArea, null);
+    assert.equal(result.fullAllowance.status, 'unresolved');
     assert.ok(Math.abs(regionArea(result.setbackRegion) - 1_198.46) < tolerance);
     assert.equal(result.frontSetback, 3);
     assert.equal(result.privateSetback, 3);
@@ -344,6 +441,28 @@ await scenario('15+ bays on a 5.999 m approach', rectangle, { storeys: 4, roadWi
 await scenario('15+ bays allowed at 6.00 m', rectangle, { storeys: 4, roadWidth: 6 }, (result, input) => {
   verifyFits(result, input);
   assert.ok(result.concepts.every(({ units }) => units >= 15));
+  assert.ok(result.concepts.every(({ checks }) => checks.some(({ id, status }) => id === 'road-continuation' && status === 'review')));
+});
+await scenario('Filed 15+ bay route retains its documented evidence', filedDeed, { storeys: 4 }, (result, input) => {
+  verifyFits(result, input);
+  for (const { checks, units } of result.concepts) {
+    assert.equal(units, 16);
+    const route = checks.find(({ id }) => id === 'road-continuation');
+    assert.equal(route.status, 'pass');
+    assert.ok(route.sources.some(({ href }) => /bangkok-building-ordinance-2001\.pdf#page=29$/.test(href)));
+    assert.ok(route.sources.some(({ href }) => /onep-8980-frontage\.pdf$/.test(href)));
+  }
+});
+await scenario('Edited 6.10 m road requires public-road continuation review', filedDeed, { storeys: 4, roadWidth: 6.1 }, (result, input) => {
+  verifyFits(result, input);
+  for (const { checks, units } of result.concepts) {
+    assert.equal(units, 16);
+    assert.equal(checks.find(({ id }) => id === 'road-continuation').status, 'review');
+  }
+});
+await scenario('A 5.90 m road uses fewer than 15 bays', filedDeed, { storeys: 4, roadWidth: 5.9 }, (result, input) => {
+  verifyFits(result, input);
+  assert.ok(result.concepts.every(({ units, checks }) => units < 15 && !checks.some(({ id }) => id === 'road-continuation')));
 });
 await scenario('Width-dependent setback', rectangle, { roadWidth: 8 }, (result, input) => {
   verifyFits(result, input);
@@ -387,6 +506,14 @@ await scenario('Shifted 0.199999 m edge', [[-10, 0], [-9.800001, 0], [10, 0], [1
 await scenario('Repeated corner', [[0, 0], [0, 0], [20, 0], [20, -20], [0, -20]], {}, verifyOutlineError, 422);
 await scenario('Crossing edges', [[-20, 0], [20, -32], [-20, -32], [20, 0]], {}, verifyOutlineError, 422);
 await scenario('Out-of-range width', rectangle, { roadWidth: 41 }, (result) => assert.ok(result.error), 422);
+await scenario('Missing frontage edge has a specific validation error', rectangle, { frontage: rectangle.length },
+  (result) => assert.match(result.error, /frontage/i), 422);
+for (const shift of [0, -10]) {
+  await scenario(`A 0.20 m edge is accepted after translating ${shift} m`,
+    [[0, 0], [0.2, 0], [20, 0], [20, -20], [0, -20]].map(([x, y]) => [x + shift, y]), {}, verifyFits);
+}
+await scenario('A genuinely short 0.19 m edge is still rejected',
+  [[-10, 0], [-9.81, 0], [10, 0], [10, -20], [-10, -20]], {}, (result) => assert.ok(result.error), 422);
 
 function verifyRuleGeometry(result, input) {
   const shape = result.explanation;
@@ -465,6 +592,9 @@ await scenario('Filed 8 m scenario moves both the clearance line and height-plan
   assert.equal(result.concepts[0].explanation.rules['street-setback'].example.limit, 2);
   assert.ok(regionArea(result.explanation.streetStrip) < regionArea(filedRules.explanation.streetStrip));
   assert.ok(result.explanation.geometricArea > filedRules.explanation.geometricArea);
+  for (const { checks } of result.concepts) {
+    assert.equal(checks.find(({ id }) => id === 'survey').value, 'Plan-derived parcel, scenario 8 m road');
+  }
 });
 
 await scenario('Filed four-storey example keeps GFA cap as roof rises', filedDeed, { storeys: 4 }, (result, input) => {
@@ -484,6 +614,37 @@ await scenario('Street setback and the height plane can both shape the outline',
   assert.equal(rules['street-height'].status, 'shapes');
   assert.deepEqual(result.concepts[0].explanation.governs, ['study-limit']);
 });
+
+await scenario('Three storeys below 8 m cite the national street-setback trigger', filedDeed,
+  { floorHeight: 2.6, scale: 0.6 }, (result, input) => {
+    verifyFits(result, input);
+    assert.equal(result.frontSetback, 3);
+    for (const { checks, explanation } of result.concepts) {
+      assert.ok(explanation.rules['street-setback'].sources.some(({ label, href }) => /§41/.test(label) && /#page=8$/.test(href)));
+      const scope = checks.find(({ id }) => id === 'scope');
+      assert.match(scope.source, /bangkok-building-ordinance-2001\.pdf#page=6$/);
+      assert.ok(scope.sources.some(({ href }) => /#page=7$/.test(href)));
+    }
+  });
+for (const floorHeight of [3.75, 3.76]) {
+  await scenario(`All-around street-setback citation at ${floorHeight * 4} m roof`, filedDeed,
+    { storeys: 4, roadWidth: 10, floorHeight }, (result, input) => {
+      verifyFits(result, input);
+      assert.equal(result.frontSetback, floorHeight === 3.75 ? 1 : 2);
+      for (const { explanation } of result.concepts) {
+        assert.ok(explanation.rules['street-setback'].sources.some(({ label, href }) => /§55/.test(label) && /#page=16$/.test(href)));
+      }
+    });
+}
+for (const floorHeight of [3.7, 3.8]) {
+  await scenario(`Study threshold at ${floorHeight * 4} m keeps full allowance unresolved`, filedDeed,
+    { storeys: 4, floorHeight }, (result, input) => {
+      verifyFits(result, input);
+      assert.equal(result.profileFloorArea, floorHeight === 3.7 ? 1_999.99 : 1_000);
+      assert.equal(result.maxFloorArea, 26_820);
+      assert.match(result.fullAllowance.explanation, /classification|class/i);
+    });
+}
 
 await scenario('Two footprint caps can govern together', [[-9.5, 0], [9.5, 0], [9.5, -12.01], [-9.5, -12.01]],
   { use: 'house', storeys: 2, floorHeight: 3.3 }, (result, input) => {

@@ -18,9 +18,14 @@ export const sources = {
   streetSetbackLaw: `${bangkokOrdinance}#page=15`,
   openSpaceLaw: `${bangkokOrdinance}#page=15`,
   sideLaw: `${bangkokOrdinance}#page=16`,
+  classificationLaw: `${bangkokOrdinance}#page=6`,
+  highRiseLaw: `${bangkokOrdinance}#page=7`,
   parkingLaw: `${bangkokOrdinance}#page=27`,
   accessLaw: `${bangkokOrdinance}#page=29`,
   nationalLaw: 'https://infocenter.oic.go.th/upload/cms/1792382006_7336.pdf',
+  nationalStreetLaw: 'https://infocenter.oic.go.th/upload/cms/1792382006_7336.pdf#page=8',
+  nationalOpenSpaceLaw: 'https://infocenter.oic.go.th/upload/cms/1792382006_7336.pdf#page=6',
+  waterLaw: 'https://infocenter.oic.go.th/upload/cms/1792382006_7336.pdf#page=8',
 };
 
 export const site = {

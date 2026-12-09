@@ -22,6 +22,22 @@ export interface Check {
   value: string;
   requirement: string;
   source?: string;
+  sources?: SourceReference[];
+}
+
+export interface SourceReference {
+  label: string;
+  href: string;
+}
+
+export interface OpenSpaceTest {
+  id: 'lot' | 'gfa' | 'largest-floor';
+  label: string;
+  ratio: number;
+  basisArea: number;
+  requiredArea: number;
+  governs: boolean;
+  source: SourceReference;
 }
 
 export interface Concept {
@@ -41,6 +57,7 @@ export interface Concept {
   parking: Ring[];
   accessLane: Ring | null;
   checks: Check[];
+  openSpaceTests: OpenSpaceTest[];
   allowance: MassingAllowance;
   explanation: ConceptExplanation;
 }
@@ -62,6 +79,7 @@ export interface RuleResult {
   footprintLimit: number | null;
   example: RuleReading;
   concept: RuleReading;
+  sources?: SourceReference[];
 }
 
 export type RuleResults = Record<EnvelopeRuleId, RuleResult>;
@@ -99,6 +117,7 @@ export interface MassingAllowance {
   height: number;
   openArea: number;
   minimumOpenArea: number;
+  openSpaceTests: OpenSpaceTest[];
   minimumPlantedArea: number;
   limitingRule: string;
 }
@@ -110,6 +129,9 @@ export type EnvelopeBand =
 export interface SiteReview {
   waterOverlap: Region;
   waterOverlapArea: number;
+  waterNearby: boolean;
+  waterDistance: number | null;
+  waterReviewDistance: number;
   mapCoverage: 'complete' | 'partial' | 'outside';
 }
 
@@ -118,6 +140,12 @@ export interface Evaluation {
   message?: string;
   area: number;
   maxFloorArea: number | null;
+  fullAllowance: {
+    status: 'unresolved';
+    floorArea: null;
+    height: null;
+    explanation: string;
+  };
   profileFloorArea: number | null;
   openSpaceCoverageLimit: number | null;
   frontageLength: number;

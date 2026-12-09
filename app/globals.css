@@ -26,7 +26,7 @@ svg { flex-shrink: 0; }
 .viewer, .scene { position: absolute; inset: 0; }
 .viewer { outline: none; }
 .scene { background: var(--scene); overflow: hidden; }
-.scene.plan-scene { right: var(--map-right); bottom: var(--map-bottom); }
+.scene.plan-scene { top: var(--plan-top, 0px); right: var(--map-right); bottom: calc(var(--map-bottom) + var(--plan-bottom, 0px)); }
 .scene-canvas, .plan-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .scene-canvas canvas { display: block; width: 100%; height: 100%; }
 .scene-canvas, .scene-canvas canvas, .plan-svg { touch-action: none; cursor: grab; }
@@ -53,6 +53,7 @@ svg { flex-shrink: 0; }
 .map-toolbar button { display: flex; gap: 6px; align-items: center; justify-content: center; min-height: 36px; padding: 0 10px; border: 1px solid transparent; border-radius: 10px; color: #e6f3f4; background: transparent; font-size: 12px; font-weight: 580; white-space: nowrap; }
 .map-toolbar button:hover:not(:disabled) { background: #eef8f71a; }
 .map-toolbar button[aria-pressed='true'], .map-toolbar .return-site { background: #d5ebe6; color: #19383c; }
+.map-toolbar button[aria-pressed='true']:hover:not(:disabled) { background: #edf8f3; color: #19383c; }
 .map-toolbar .return-site:hover:not(:disabled) { background: #edf8f3; }
 .map-toolbar svg, .reopen-panel svg { width: 15px; height: 15px; }
 .viewer-status, .explore-caption { display: grid; gap: 7px; border-radius: 11px; padding: 7px 11px; width: max-content; max-width: min(100%, 380px); }
@@ -94,8 +95,17 @@ svg { flex-shrink: 0; }
 .key-envelope { background: #87c3bb; border: 1px solid #b4e5dc; }
 .key-outline { border: 1px dashed #bdd6d5; }
 .key-context { background: #93a1a9; }
+.key-unknown { border: 1px solid #c2d0d8; }
 .legend .legend-focus { color: #fff; font-weight: 620; }
 .viewer-provenance { display: flex; gap: 12px; justify-content: space-between; color: #bad0d1; font-size: 10px; }
+.compact-map-controls { display: none; margin-bottom: 10px; }
+.compact-map-controls summary { padding: 9px 11px; cursor: pointer; font-size: 11px; font-weight: 620; }
+.compact-map-controls .viewer-footer { margin: 0 8px 8px; }
+.compact-map-controls > p { padding: 0 11px 10px; font-size: 11px; color: var(--muted); }
+.handheld-plan .compact-map-controls { display: block; }
+.handheld-plan .plan-scene { right: calc(var(--map-right) + 64px); }
+.compact-plan .project-panel.sheet-expanded { max-height: 44dvh; }
+.handheld-plan .map-top .water-warning, .handheld-plan .map-bottom .viewer-footer { display: none; }
 
 .project-panel {
   position: absolute;
@@ -151,6 +161,19 @@ svg { flex-shrink: 0; }
 .segmented button:hover:not(:disabled) { color: var(--accent); }
 
 .allowance-summary { margin-top: 8px; background: #f5faf8; padding: 10px 11px; border: 1px solid var(--border); border-radius: 12px; }
+.allowance-disclosure { padding: 10px 12px; margin-bottom: 8px; border: 1px solid #e5d7b8; border-radius: 10px; background: var(--amber-bg); color: #624623; }
+.allowance-disclosure h3 { font-size: 13px; }
+.allowance-disclosure p, .reference-frontage { margin-top: 4px; font-size: 11px; }
+.reference-frontage { margin-bottom: 10px; color: var(--muted); }
+.open-space-breakdown { margin-top: 10px; font-size: 11px; }
+.open-space-breakdown h4 { font-size: 12px; }
+.open-space-breakdown dl { display: grid; gap: 7px; margin-top: 5px; }
+.open-space-breakdown dl > div { display: block; }
+.open-space-breakdown dt { color: var(--muted); }
+.open-space-breakdown dd { font-size: 11px; white-space: normal; }
+.open-space-breakdown a, .check-source { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); font-size: 11px; }
+.open-space-breakdown svg, .check-source svg { width: 12px; height: 12px; }
+.check-source { margin-top: 4px; margin-right: 7px; }
 .allowance-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .allowance-heading h3 { font-size: 13px; font-weight: 650; }
 .allowance-heading p, .allowance-note { color: #52695b; font-size: 11px; }

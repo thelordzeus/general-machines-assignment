@@ -11,7 +11,8 @@ import {
 import { isFiledParcel, site, sources } from './site';
 import type {
   Check, Concept, ConceptExplanation, ElevatedPoint, EnvelopeExplanation, Evaluation, FootprintRuleId, HeightPlane,
-  MassingAllowance, Point, Region, Ring, RuleReading, RuleResult, RuleResults, Scenario, SiteContext,
+  MassingAllowance, OpenSpaceTest, Point, Region, Ring, RuleReading, RuleResult, RuleResults, Scenario, SiteContext,
+  SourceReference,
 } from './types';
 
 const context = contextJSON as SiteContext;
@@ -19,6 +20,7 @@ const epsilon = 0.001;
 const minimumLotOpenRatio = 0.3;
 const farRatio = 5;
 const streetHeightSlope = 2;
+const waterReviewDistance = 12;
 const dimensions = z.number().min(-maxCoordinate).max(maxCoordinate);
 
 export const scenarioSchema = z.object({
@@ -59,6 +61,34 @@ function requiredFrontageSetback(width: number, tallerBuilding: boolean) {
 
 function minimumOpenArea(plot: number, plate: number, floors: number) {
   return Math.max(plot * minimumLotOpenRatio, plate * floors * 0.06, plate * 0.3);
+}
+
+function openSpaceTests(plot: number, plate: number, floors: number): OpenSpaceTest[] {
+  const minimum = minimumOpenArea(plot, plate, floors);
+  const tests: Omit<OpenSpaceTest, 'requiredArea' | 'governs'>[] = [
+    { id: 'lot', label: '30% of plot', ratio: minimumLotOpenRatio, basisArea: plot,
+      source: { label: 'Bangkok ordinance §52', href: sources.openSpaceLaw } },
+    { id: 'gfa', label: '6% of gross floor area', ratio: 0.06, basisArea: plate * floors,
+      source: { label: '2013 Bangkok plan §14', href: sources.planningRatios } },
+    { id: 'largest-floor', label: '30% of largest floor', ratio: 0.3, basisArea: plate,
+      source: { label: 'Ministerial Regulation 55 §33', href: sources.nationalOpenSpaceLaw } },
+  ];
+  return tests.map((test) => ({
+    ...test, requiredArea: test.ratio * test.basisArea,
+    governs: minimum - test.ratio * test.basisArea <= areaTolerance,
+  }));
+}
+
+function regionClearance(first: Region, second: Region): number | null {
+  if (!first.length || !second.length) return null;
+  if (areaOf(intersect(first, second)) > areaTolerance) return 0;
+  const firstEdges = first.flatMap((polygon) => polygon.flatMap(edges));
+  const secondEdges = second.flatMap((polygon) => polygon.flatMap(edges));
+  let clearance = Infinity;
+  for (const [a, b] of firstEdges) {
+    for (const [c, d] of secondEdges) clearance = Math.min(clearance, segmentClearance(a, b, c, d));
+  }
+  return Number.isFinite(clearance) ? clearance : null;
 }
 
 function openSpaceCoverage(plot: number, floors: number) {
@@ -142,11 +172,14 @@ export function evaluate(input: Scenario): Evaluation {
   const plot = ringRegion(parcel);
   const waterOverlap = intersect(plot, context.water);
   const waterOverlapArea = areaOf(waterOverlap);
+  const waterDistance = regionClearance(plot, context.water);
   const mapExtent = ringRegion(context.coverage);
   const outsideMap = areaOf(subtract(plot, mapExtent));
   const siteReview: Evaluation['siteReview'] = {
     waterOverlap: waterOverlapArea > areaTolerance ? waterOverlap : [],
     waterOverlapArea: waterOverlapArea > areaTolerance ? waterOverlapArea : 0,
+    waterNearby: waterDistance !== null && waterDistance <= waterReviewDistance + epsilon,
+    waterDistance, waterReviewDistance,
     mapCoverage: outsideMap <= areaTolerance ? 'complete'
       : areaOf(intersect(plot, mapExtent)) <= areaTolerance ? 'outside' : 'partial',
   };
@@ -164,7 +197,9 @@ export function evaluate(input: Scenario): Evaluation {
   const heightAt = (depth: number) => streetHeightSlope * (roadWidth + depth);
   const localStreet = street.map(toLocal);
   if (!forward) localStreet.reverse();
-  const geometryFiled = frontage === 0 && isFiledParcel(parcel);
+  const parcelFiled = isFiledParcel(parcel);
+  const geometryFiled = frontage === 0 && parcelFiled;
+  const roadFiled = geometryFiled && roadWidth === site.frontageWidth;
   const road: Evaluation['road'] = {
     near: [a, b],
     far: [plus(a, multiply(inward, -roadWidth)), plus(b, multiply(inward, -roadWidth))],
@@ -172,8 +207,12 @@ export function evaluate(input: Scenario): Evaluation {
   };
   const base: Evaluation = {
     status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null, openSpaceCoverageLimit: null,
+    fullAllowance: {
+      status: 'unresolved', floorArea: null, height: null,
+      explanation: 'The full regulatory allowance is unresolved. This study models small residential concepts only. Larger and high-rise building classes and project-specific approvals need further evaluation. The FAR budget alone does not establish achievable floor area or height.',
+    },
     frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [], siteReview,
-    mode: geometryFiled && roadWidth === site.frontageWidth ? 'filed' : 'scenario',
+    mode: roadFiled ? 'filed' : 'scenario',
     envelope: [], concepts: [], explanation: null,
   };
 
@@ -195,6 +234,11 @@ export function evaluate(input: Scenario): Evaluation {
   const privateSetback = storeys >= 3 || buildingHeight > 9 ? 3 : 2;
   const allAround = buildingHeight > 15 ? 2 : apartments ? 1 : 0;
   const frontSetback = Math.max(allAround, requiredFrontageSetback(roadWidth, storeys > 2 || buildingHeight > 8));
+  const streetSources: SourceReference[] = [
+    { label: 'Ministerial Regulation 55 §41', href: sources.nationalStreetLaw },
+    { label: 'Bangkok ordinance §50', href: sources.streetSetbackLaw },
+    ...(allAround > 0 ? [{ label: 'Bangkok ordinance §55 (all-around clearance)', href: sources.sideLaw }] : []),
+  ];
   const privateEdges = sides.filter((_, i) => !streetEdges.has(i));
   const privateBands = combine(privateEdges.map(([p, q]) => setbackBuffer(p, q, privateSetback)));
   const frontSpace = halfPlane(origin, inward, frontSetback);
@@ -232,6 +276,8 @@ export function evaluate(input: Scenario): Evaluation {
       layout: pendingRule(null),
     },
   };
+  explanation.rules['street-setback'].sources = streetSources;
+  explanation.rules['open-space'].sources = openSpaceTests(plotArea, 0, storeys).map((test) => test.source);
   const result: Evaluation = {
     ...base, maxFloorArea, profileFloorArea, openSpaceCoverageLimit, frontSetback, privateSetback, heightLimit,
     setbackRegion: buildGround, buildableArea: geometricArea > 0 ? null : 0, explanation,
@@ -275,16 +321,29 @@ export function evaluate(input: Scenario): Evaluation {
     const openArea = areaOf(open);
     const plantedArea = areaOf(planting);
     const minimumOpen = minimumOpenArea(plotArea, footprintArea, storeys);
+    const conceptOpenSpaceTests = openSpaceTests(plotArea, footprintArea, storeys);
     const roofLimit = heightAt(frontDistance);
 
     const checks: Check[] = [
       check('zone', 'Yo.7-10 coverage', true, 'Inside mapped zone', 'The outline is inside the BMA zone polygon.', sources.zoning),
-      check('scope', 'Residential profile', below(floorArea, profileFloorArea), `${storeys} ${storeys === 1 ? 'storey' : 'storeys'} · ${area(floorArea)}`, apartments ? 'Small apartment model. Below 23 m and 2,000 m². From 15 m, at most 1,000 m².' : 'Detached-house model. Up to 2 storeys, 8 m and 300 m².', sources.planningLaw),
+      { ...check('scope', 'Residential study scope', below(floorArea, profileFloorArea), `${storeys} ${storeys === 1 ? 'storey' : 'storeys'}, ${area(floorArea)}`,
+        apartments ? 'App study limits: below 23 m and 2,000 m²; from 15 m, at most 1,000 m². These keep the study below high-rise and large-building classifications, which are not universal development prohibitions.'
+          : 'App study limits: up to 2 storeys, 8 m and 300 m². These are discretionary modeling limits, not legal development maxima.',
+        apartments ? sources.classificationLaw : '#study-scope'),
+      sources: apartments ? [
+        { label: 'Bangkok ordinance §5(101), large-building classification', href: sources.classificationLaw },
+        { label: 'Bangkok ordinance §5(110), high-rise classification', href: sources.highRiseLaw },
+        { label: 'App study scope', href: '#study-scope' },
+      ] : [{ label: 'App study scope', href: '#study-scope' }] },
       check('lot', 'Footprint inside plot', outsideArea <= areaTolerance, `${area(outsideArea)} outside`, 'All proposed floor plates stay within the plot.', sources.plan),
       check('far', 'Floor area ratio', below(floorArea, maxFloorArea), `${number(floorArea / plotArea)} : 1`, `Maximum 5 : 1 (${area(maxFloorArea)} for this plot).`, sources.planningRatios),
-      check('open', 'Qualifying open space', above(openArea, minimumOpen), area(openArea), `At least ${area(minimumOpen)} from the area and GFA tests.`, sources.openSpaceLaw),
+      { ...check('open', 'Qualifying open space', above(openArea, minimumOpen), area(openArea),
+        `At least ${area(minimumOpen)}: ${conceptOpenSpaceTests.map((test) => `${test.label} = ${area(test.requiredArea)}${test.governs ? ' (governs)' : ''}`).join('; ')}.`, sources.openSpaceLaw),
+      sources: conceptOpenSpaceTests.map((test) => test.source) },
       check('plant', 'Permeable planting', above(plantedArea, 0.5 * openArea), area(plantedArea), `At least 50% of provided open space (${area(0.5 * openArea)}).`, sources.planningRatios),
-      check('front', 'Street setback', above(frontDistance, frontSetback), metres(frontDistance), `At least ${metres(frontSetback)} inside the modeled frontage.`, sources.streetSetbackLaw),
+      { ...check('front', 'Street setback', above(frontDistance, frontSetback), metres(frontDistance),
+        `At least ${metres(frontSetback)} inside the modeled frontage, applying the street-width tier${allAround > 0 ? ` and ${metres(allAround)} all-around clearance` : ''}.`, sources.nationalStreetLaw),
+      sources: streetSources },
       check('private', 'Private-edge clearance', above(sideDistance, privateSetback), metres(sideDistance), `At least ${metres(privateSetback)} for the modeled façades with openings.`, sources.sideLaw),
       check('height', 'Street height plane', below(buildingHeight, roofLimit), metres(buildingHeight), `Maximum ${metres(roofLimit)} at the closest roof point to the opposite modeled road edge.`, sources.buildingLaw),
     ];
@@ -304,19 +363,36 @@ export function evaluate(input: Scenario): Evaluation {
         });
       checks.push(
         check('parking', 'Parking provision', layout.bays.length === units && above(floorArea, units * 60),
-          `${layout.bays.length} bays · ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw),
+          `${layout.bays.length} bays, ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw),
         check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (units < 15 || roadWidth >= 6),
-          `${metres(width)} aisle · ${metres(roadWidth)} road`, 'Continuous 6 m lane from frontage to each bay. A 6 m approach is required at 15+ bays.', sources.accessLaw),
+          `${metres(width)} aisle, ${metres(roadWidth)} road`, 'Continuous 6 m lane from frontage to each bay. At 15+ bays, frontage width must also be at least 6 m; the public-road continuation is checked separately.', sources.accessLaw),
       );
+      if (units >= 15) {
+        checks.push({
+          id: 'road-continuation', label: 'Public-road continuation', status: roadFiled ? 'pass' : 'review',
+          value: roadFiled ? 'Filed 6–8 m route to 30 m Lat Phrao Road' : 'Scenario route unverified',
+          requirement: 'At 15+ bays, the public access road must be at least 6 m wide and continue to a wider public road. The 2018 district letter supports the filed frontage and route; edited plots, frontages or widths need separate evidence.',
+          source: sources.accessLaw, sources: [
+            { label: 'Bangkok ordinance §90', href: sources.accessLaw },
+            { label: 'District route and road-width letter', href: sources.road },
+          ],
+        });
+      }
     }
     if ((apartments && !layout.lane) || checks.some(({ status }) => status === 'fail')) return null;
 
-    if (siteReview.waterOverlapArea > 0) {
+    if (siteReview.waterNearby) {
       const footprintWater = areaOf(intersect(building, siteReview.waterOverlap));
+      const footprintWaterDistance = regionClearance(building, context.water);
       checks.push({
-        id: 'water-overlap', label: 'Mapped water overlap', status: 'review',
-        value: footprintWater > areaTolerance ? `${area(footprintWater)} of footprint` : `${area(siteReview.waterOverlapArea)} of plot`,
-        requirement: 'Verify the water boundary, legal status and any applicable setbacks.', source: sources.basemap,
+        id: 'water-overlap', label: 'Water boundary and setback', status: 'review',
+        value: footprintWater > areaTolerance ? `${area(footprintWater)} of footprint overlaps mapped water`
+          : `${metres(footprintWaterDistance ?? siteReview.waterDistance ?? 0)} from footprint to mapped water`,
+        requirement: 'Nearby mapped water needs verification of public-water status, legal boundary and classification before selecting any applicable 3 m, 6 m or 12 m setback. The 12 m proximity screen is a review trigger, not a statutory failure.',
+        source: sources.waterLaw, sources: [
+          { label: 'Ministerial Regulation 55 §42', href: sources.waterLaw },
+          { label: 'Mapped water, BMA basemap', href: sources.basemap },
+        ],
       });
     }
     if (siteReview.mapCoverage !== 'complete') {
@@ -327,8 +403,14 @@ export function evaluate(input: Scenario): Evaluation {
       });
     }
     checks.push({
-      id: 'survey', label: 'Survey and road alignment', status: 'review', value: geometryFiled ? 'Plan-derived' : 'Scenario',
+      id: 'survey', label: 'Survey and road alignment', status: 'review',
+      value: roadFiled ? 'Plan-derived parcel, filed 6 m road width'
+        : parcelFiled ? `Plan-derived parcel, scenario ${metres(roadWidth)} road${frontage === 0 ? '' : ' and frontage'}` : 'Scenario parcel, frontage and road',
       requirement: 'Confirm cadastral corners, legal road edges and the height datum against survey control.', source: sources.road,
+    });
+    checks.push({
+      id: 'full-allowance', label: 'Full regulatory allowance', status: 'review', value: 'Unresolved beyond study scope',
+      requirement: base.fullAllowance.explanation, source: '#study-scope',
     });
 
     const available = componentContaining(subtract(buildGround, layout.paving), building);
@@ -348,6 +430,7 @@ export function evaluate(input: Scenario): Evaluation {
       height: buildingHeight,
       openArea: allowedOpenArea,
       minimumOpenArea: minimumOpenArea(plotArea, allocatedArea, storeys),
+      openSpaceTests: openSpaceTests(plotArea, allocatedArea, storeys),
       minimumPlantedArea,
       limitingRule: cap.governs.map((id) => envelopeRules[id].name).join(' + '),
     };
@@ -369,6 +452,7 @@ export function evaluate(input: Scenario): Evaluation {
       'study-limit': quantityRule('study-limit', reading(profileFloorArea, allowance.floorArea), reading(profileFloorArea, floorArea)),
       layout: quantityRule('layout', reading(cap.limits.layout, allocatedArea), reading(cap.limits.layout, footprintArea)),
     };
+    rules['open-space'].sources = conceptOpenSpaceTests.map((test) => test.source);
     const conceptExplanation: ConceptExplanation = {
       rules, governs: cap.governs, footprintLimit: cap.area, layoutArea: available,
       openGround: open, exampleOpenGround: reservedOpen, examplePlanting: plantable,
@@ -379,7 +463,7 @@ export function evaluate(input: Scenario): Evaluation {
       id: design.id, name: design.name, description: design.description, footprint, floorArea,
       height: buildingHeight, footprintArea, openArea, plantedArea, far: floorArea / plotArea,
       units, paving: layout.paving, planting, parking: layout.bays, accessLane: layout.lane,
-      checks, allowance, explanation: conceptExplanation,
+      checks, openSpaceTests: conceptOpenSpaceTests, allowance, explanation: conceptExplanation,
     };
   }
 

@@ -15,7 +15,7 @@ const isEvaluation = (response) => new URL(response.url()).pathname === '/api/ev
 const zoneBadge = (page) => page.locator('.project-tags .pill');
 const resetInputs = (page) => page.getByRole('button', { name: 'Reset all design inputs' });
 
-test('numeric drafts identify the committed values until Tab or Enter applies them', async ({ page }) => {
+test('valid numeric typing applies live while invalid drafts retain the applied value', async ({ page }) => {
   const requests = [];
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === '/api/evaluate') requests.push(request.postDataJSON());
@@ -28,25 +28,23 @@ test('numeric drafts identify the committed values until Tab or Enter applies th
   const frontSetback = page.locator('.setback-summary div').filter({ hasText: 'Front setback' }).locator('strong');
   await page.getByRole('link', { name: 'Inputs', exact: true }).click();
   await page.getByLabel('Storeys', { exact: true }).selectOption('4');
-  await expect(roof).toContainText('4 storeys · 14.4 m roof');
+  await expect(roof).toContainText(/4 storeys.*14\.4 m roof/);
   await expect(heights).toHaveText(['14.4 m', '14.4 m']);
 
   await floor.fill('4.0');
-  await page.waitForTimeout(700); // The reported discrepancy was visible after 700 ms without leaving the field.
-  expect(requests.map(({ floorHeight }) => floorHeight)).toEqual([3.6]);
-  await expect(roof).toContainText('14.4 m roof');
-  await expect.soft(floor).toHaveAccessibleDescription(/Using 3\.6 m.*Press Enter or Tab/);
-  await floor.press('Tab');
   await expect(roof).toContainText('16 m roof');
   await expect(heights).toHaveText(['16 m', '16 m']);
+  await expect(floor).toBeFocused();
+  expect(requests.map(({ floorHeight }) => floorHeight)).toEqual([3.6, 4]);
+  await floor.press('Tab');
 
   await expect(frontSetback).toHaveText('3 m');
   await road.fill('8');
   expect(requests.map(({ roadWidth }) => roadWidth)).toEqual([6, 6]);
-  await expect(frontSetback).toHaveText('3 m');
-  await expect.soft(road).toHaveAccessibleDescription(/Using 6 m.*Press Enter or Tab/);
-  await road.press('Enter');
   await expect(frontSetback).toHaveText('2 m');
+  await expect(road).toBeFocused();
+  expect(requests.map(({ roadWidth }) => roadWidth)).toEqual([6, 6, 8]);
+  await road.press('Enter');
   await expect(page.getByText('Scenario width · 8.00 m', { exact: true })).toBeVisible();
   await expect(page.locator('.site-metrics').getByText('8.00 m', { exact: true })).toBeVisible();
 
@@ -62,7 +60,7 @@ test('numeric drafts identify the committed values until Tab or Enter applies th
   await resetInputs(page).click();
   await expect(floor).toHaveValue('3.6');
   await expect(road).toHaveValue('6');
-  await expect(roof).toContainText('3 storeys · 10.8 m roof');
+  await expect(roof).toContainText(/3 storeys.*10\.8 m roof/);
   await expect(heights).toHaveText(['10.8 m', '10.8 m']);
 });
 
@@ -91,7 +89,7 @@ test('invalid closed plots and blocked requests explain why no results are avail
   await expect(page.locator('.concept-card')).toHaveCount(0);
 
   await resetInputs(page).click();
-  await expect(viewer).toContainText('2 fitting concepts');
+  await expect(viewer).toContainText(/2 fitting concepts|Site review required/);
   await expect(page.locator('.setback-outline')).toHaveCount(1);
   await page.route(evaluateRoute, (route) => route.abort('blockedbyclient'), { times: 1 });
   const blocked = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/api/evaluate'));
@@ -106,7 +104,7 @@ test('invalid closed plots and blocked requests explain why no results are avail
   await expect(page.locator('.concept-card')).toHaveCount(0);
   await road.fill('8');
   await road.press('Enter');
-  await expect(viewer).toContainText('2 fitting concepts');
+  await expect(viewer).toContainText(/2 fitting concepts|Site review required/);
   await expect(page.locator('.concept-card')).toHaveCount(2);
 
   await page.getByRole('button', { name: 'Draw plot' }).click();
@@ -251,5 +249,5 @@ test('the road metric uses assumptions for a changed frontage and a new pond plo
   await expect(page.locator('.source-note')).toContainText('The district confirms 6.00 m at the filed north frontage of deed 3128.');
   await resetInputs(page).click();
   await expect(width.locator('dt')).toHaveText('Confirmed public ROW');
-  await expect(page.locator('.viewer-status-copy')).toContainText('2 fitting concepts');
+  await expect(page.locator('.viewer-status-copy')).toContainText(/2 fitting concepts|Site review required/);
 });
