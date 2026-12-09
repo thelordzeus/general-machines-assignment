@@ -151,6 +151,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [planCenter, setPlanCenter] = useState<Point>(filedCenter);
   const [cameraCenter, setCameraCenter] = useState<Point>(filedCenter);
   const [frame, setFrame] = useState<Point>(filedFrame);
+  const [compactPlanFrame, setCompactPlanFrame] = useState<Point>([115, 87]);
   const [planZoom, setPlanZoom] = useState(1);
   const [cameraZoom, setCameraZoom] = useState(1);
   const [cameraReset, setCameraReset] = useState(0);
@@ -291,6 +292,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     setPlanCenter(center);
     setCameraCenter(center);
     setFrame(onFile ? filedFrame : [Math.max(150, (right - left) * 1.5), Math.max(116, (top - bottom) * 1.5)]);
+    setCompactPlanFrame([Math.max(20, (right - left) * 1.3), Math.max(20, (top - bottom) * 1.3)]);
     setPlanZoom(1);
     setCameraZoom(1);
     setCameraReset((reset) => reset + 1);
@@ -381,12 +383,28 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     });
   }
 
+  const mapLegend = <footer className="viewer-footer map-glass">
+          <div className="legend">
+            {concept && <span><i className={`key ${needsSiteReview ? 'key-review' : 'key-mass'}`} /> Concept</span>}
+            <label><input type="checkbox" checked={showEnvelope} onChange={(event) => {
+              setShowEnvelope(event.target.checked);
+              if (!event.target.checked) setSelectedRule(null);
+            }} /><i className="key key-envelope" /> {allowance ? 'Study volume' : 'Setback and height limits'}</label>
+            {allowance && showEnvelope && <span><i className="key key-outline" /> Setback + height outline</span>}
+            <label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label>
+            {showContext && <span className="height-legend"><i className="key key-unknown" /> Unknown height: outline</span>}
+            {waterOverlapArea > 0 && <span><i className="key key-water" /> Water overlap</span>}
+            {overlay && <span className="legend-focus"><i className="key" style={{ backgroundColor: overlay.color }} /> {overlay.label}</span>}
+          </div>
+          <div className="viewer-provenance"><span>{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span><span>BMA 2025</span></div>
+        </footer>;
+
   const layoutStyle = {
     '--map-right': `${mapInset[0]}px`, '--map-bottom': `${mapInset[1]}px`,
     '--plan-top': `${planPadding[0]}px`, '--plan-bottom': `${planPadding[1]}px`,
   } as CSSProperties;
 
-  return <main className="map-workspace" ref={mapShell} style={layoutStyle}
+  return <main className={`map-workspace${planPadding[0] > 0 ? ' compact-plan' : ''}`} ref={mapShell} style={layoutStyle}
     onPointerDownCapture={stopArrival} onWheelCapture={stopArrival} onKeyDownCapture={stopArrival}>
     <section className="viewer" aria-label="Site model" tabIndex={-1} ref={viewer}>
       <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
@@ -396,7 +414,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           center={exploring ? neighborhoodView.center : cameraCenter} frame={exploring ? neighborhoodView.frame : frame} inset={mapInset}
           cameraReset={cameraReset} zoom={cameraZoom} onZoom={setCameraZoom} onUnavailable={unavailable} /> :
           <PlanView context={city} zone={context.zone} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay} showEnvelope={showEnvelope} showContext={showContext}
-            needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={frame} draft={draft} onPan={pan}
+            needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={planPadding[0] > 0 && !draft ? compactPlanFrame : frame} draft={draft} onPan={pan}
             onSelectVertex={setVertex} onMoveVertex={moveVertex} onDrawPoint={drawPoint} />}
         {view === 'plan' && <div className="north-mark" aria-label="North up"><span>N</span><ArrowUp /></div>}
       </div>
@@ -447,21 +465,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <span className="touch-guide">Drag to orbit · Pinch to zoom</span>
         </>}</p> :
           <p className="scene-guide" id="plan-instructions">{draft ? 'Drag to pan · Enter adds at crosshair' : 'Drag a corner to edit · Drag the map to pan'}</p>}
-        {!exploring && <footer className="viewer-footer map-glass">
-          <div className="legend">
-            {concept && <span><i className={`key ${needsSiteReview ? 'key-review' : 'key-mass'}`} /> Concept</span>}
-            <label><input type="checkbox" checked={showEnvelope} onChange={(event) => {
-              setShowEnvelope(event.target.checked);
-              if (!event.target.checked) setSelectedRule(null);
-            }} /><i className="key key-envelope" /> {allowance ? 'Study volume' : 'Setback and height limits'}</label>
-            {allowance && showEnvelope && <span><i className="key key-outline" /> Setback + height outline</span>}
-            <label><input type="checkbox" checked={showContext} onChange={(event) => setShowContext(event.target.checked)} /><i className="key key-context" /> Context</label>
-            {showContext && <span className="height-legend"><i className="key key-unknown" /> Unknown height: outline</span>}
-            {waterOverlapArea > 0 && <span><i className="key key-water" /> Water overlap</span>}
-            {overlay && <span className="legend-focus"><i className="key" style={{ backgroundColor: overlay.color }} /> {overlay.label}</span>}
-          </div>
-          <div className="viewer-provenance"><span>{webglError ? 'Plan view active' : filedOutline && !draft ? 'Plan-derived boundary' : 'Scenario outline'}</span><span>BMA 2025</span></div>
-        </footer>}
+        {!exploring && mapLegend}
       </div>
 
       <div className="view-actions map-glass" role="group" aria-label="Viewer zoom controls">
@@ -498,6 +502,11 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       </nav>
 
       <div className="panel-scroll" id="panel-content" tabIndex={0} aria-label="Project details">
+        <details className="compact-map-controls card">
+          <summary>Map layers and site review</summary>
+          {mapLegend}
+          {waterNearby && waterOverlapArea === 0 && <p><strong>Nearby mapped water.</strong> Verify the public-water status, legal boundary and applicable setbacks. The screening distance is not a legal setback.</p>}
+        </details>
         <dl className="site-metrics">
           <div><dt>Plot area</dt><dd>{evaluation ? format.format(evaluation.area) : '—'} <span>m²</span></dd></div>
           <div><dt>{filedRoad ? 'Confirmed public ROW' : 'Scenario public ROW'}</dt><dd>{scenarioWidth.format(scenario.roadWidth)} <span>m</span></dd></div>

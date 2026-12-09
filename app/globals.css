@@ -98,6 +98,13 @@ svg { flex-shrink: 0; }
 .key-unknown { border: 1px solid #c2d0d8; }
 .legend .legend-focus { color: #fff; font-weight: 620; }
 .viewer-provenance { display: flex; gap: 12px; justify-content: space-between; color: #bad0d1; font-size: 10px; }
+.compact-map-controls { display: none; margin-bottom: 10px; }
+.compact-map-controls summary { padding: 9px 11px; cursor: pointer; font-size: 11px; font-weight: 620; }
+.compact-map-controls .viewer-footer { margin: 0 8px 8px; }
+.compact-map-controls > p { padding: 0 11px 10px; font-size: 11px; color: var(--muted); }
+.compact-plan .compact-map-controls { display: block; }
+.compact-plan .project-panel.sheet-expanded { max-height: 44dvh; }
+.compact-plan .map-top .water-warning, .compact-plan .map-bottom .viewer-footer { display: none; }
 
 .project-panel {
   position: absolute;
@@ -311,10 +318,6 @@ svg { flex-shrink: 0; }
     border-bottom: 0;
   }
   .project-panel:not(.sheet-expanded) .panel-scroll { display: none; }
-  .map-workspace:has(.plan-scene) .project-panel.sheet-expanded { max-height: 50dvh; }
-  .map-workspace:has(.plan-scene):has(.sheet-expanded) .water-warning span { display: none; }
-  .map-workspace:has(.plan-scene):has(.sheet-expanded) .legend > span:not(.height-legend),
-  .map-workspace:has(.plan-scene):has(.sheet-expanded) .viewer-provenance { display: none; }
   .project-heading { padding: 0 14px 8px; }
   .project-title-row h1 { font-size: clamp(24px, 6.3vw, 34px); }
   .project-tags { flex-wrap: nowrap; min-height: 21px; margin-top: 5px; }
