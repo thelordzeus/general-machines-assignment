@@ -68,7 +68,7 @@ const study = z.object({
   concepts: z.array(concept),
 }) satisfies z.ZodType<StudyEvaluation>;
 
-const condoStudy = study.extend({ concepts: z.array(concept.extend({ id: z.literal('taller-condo') })) })
+const condoStudy = study.extend({ concepts: z.array(concept.extend({ id: z.literal('taller-condo'), units: nullableMeasurement })) })
   .refine(({ status, concepts, explanation }) => status === 'ready' ? concepts.length === 1 && explanation !== null : concepts.length === 0);
 
 const evaluationResponse = study.extend({

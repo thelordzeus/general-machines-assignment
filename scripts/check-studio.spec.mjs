@@ -565,6 +565,7 @@ for (const mobile of [false, true]) {
       const widthChange = await (await roadEvaluation).json();
       expect(widthChange.tallerCondo.frontSetback).toBe(2);
       expect(widthChange.tallerCondo.concepts[0].height).toBe(22.95);
+      expect(widthChange.tallerCondo.concepts[0].units).toBeNull();
       expect(widthChange.tallerCondo.concepts[0].checks.find((check) => check.id === 'road-continuation').status).toBe('review');
       await expect(page.locator('.setback-summary div').first()).toContainText('2 m');
 
