@@ -129,6 +129,24 @@ test('§52(6) connects across clear frontage beside the plate and excludes parki
     'The sliver beside the plate still has to be clear to connect all 6 m of the aisle');
 });
 
+test('§52(6) screens counted side space, its corner and the road-to-court approach', () => {
+  const plate = rectangle(20, 21, 30, 51);
+  const lane = rectangle(14, 0, 20, 51);
+  const bays = [rectangle(8, 29, 13, 31.4), rectangle(30, 21, 35, 23.4)].map(bounds);
+  const assess = (...water) => condoFrontage(plate, courtPlot, lane, bays, courtStreet, water.map((ring) => [ring]));
+  const side = rectangle(9, 22, 12, 25);
+  const corner = rectangle(9, 10, 12, 12);
+  const sharedFrontAndSide = rectangle(15, 11, 17, 13);
+  const approach = rectangle(17, 4, 19, 7);
+  const beyondCourtAndSide = rectangle(16, 32, 18, 34);
+  const afterSideObstruction = rectangle(10, 32, 12, 34);
+  const boundaryContact = rectangle(27, 4, 29, 9);
+  const dry = assess(beyondCourtAndSide, afterSideObstruction, boundaryContact);
+  assert.deepEqual(dry, { kind: 'court', depth: 12, length: 18, minimum: 80 / 6 });
+  assert.deepEqual(assess(side, corner, sharedFrontAndSide)?.water, { courtArea: 19, approachArea: 0 });
+  assert.deepEqual(assess(approach, beyondCourtAndSide)?.water, { courtArea: 0, approachArea: 6 });
+});
+
 test('mapped junctions distinguish branching streets from bends and split centreline segments', () => {
   const west = [[-15, 0], [0, 0]];
   const east = [[0, 0], [7, 0], [12, 4]];

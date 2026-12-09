@@ -81,11 +81,25 @@ function reviewMappedWater(item: Check, value: string, requirement: string): Che
 function condoChecks(storeys: number, roofDeckHeight: number, plateArea: number, access: CondoFrontage): Check[] {
   const grossArea = plateArea * storeys;
   const classification = classifyBlock(roofDeckHeight, grossArea);
-  const frontageCheck = access.kind === 'street'
+  let frontageCheck = access.kind === 'street'
     ? check('front-court', 'Street-facing façade', true, `${metres(access.distance)} from frontage · ${metres(access.facing)} faces street`,
       `§53: within 20 m of the public road and facing it for more than one eighth of the perimeter (${metres(access.minimum)}).`, sources.frontCourtLaw)
     : check('front-court', 'Connected front court', true, `${metres(access.depth)} deep · ${metres(access.length)} long`,
       `§52(6) requires a 12 m-deep front court with at least ${metres(access.minimum)} of continuous length, including qualifying connected side space, and a clear aisle at least 6 m wide to the public road.`, sources.openSpaceLaw);
+  if (access.kind === 'court' && access.water) {
+    const { courtArea, approachArea } = access.water;
+    const affected = [];
+    if (courtArea > areaTolerance) affected.push(`${area(courtArea)} of the court`);
+    if (approachArea > areaTolerance) affected.push(`${area(approachArea)} of the road-to-court approach`);
+    frontageCheck = {
+      ...reviewMappedWater(frontageCheck, `${frontageCheck.value} modeled · Mapped water overlaps ${affected.join(' and ')}`,
+        'Confirm the surveyed water boundary and demonstrate qualifying dry court space and a clear connection to the public road.'),
+      sources: [
+        { label: 'Bangkok ordinance §52(6)', href: sources.openSpaceLaw },
+        { label: 'Mapped water, BMA basemap', href: sources.basemap },
+      ],
+    };
+  }
   const checks: Check[] = [{
     ...check('building-class', 'Building classification · Block A', classification.large && !classification.extraLarge && !classification.highRise,
       `Large building (modeled) · ${area(grossArea)} · ${formatStudyHeight(roofDeckHeight)} roof deck`,
@@ -654,7 +668,9 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       if (placementLimits) {
         for (const id of cap.governs) rules[id].status = 'headroom';
         rules.layout.status = 'governs';
-        layoutNotes.push('The displayed plate also fits the modeled street-facing façade or connected front court.');
+        layoutNotes.push(condoAccess?.kind === 'court' && condoAccess.water
+          ? 'The modeled court requires verification of the water boundary and usable connection.'
+          : 'The displayed plate also fits the modeled street-facing façade or connected front court.');
       }
       for (const basis of ['example', 'concept'] as const) rules.layout[basis].notes = layoutNotes;
       rules.layout.sources = [
@@ -699,6 +715,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const fittingDepth = Math.ceil(groundStartDepth * grid - 1e-8) / grid;
     const localGround = intersect(buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal))),
       halfPlane([0, 0], [0, 1], fittingDepth));
+    const localWater = waterOverlap.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
     let placed: Concept | null = null;
     let foundAisle = false;
 
@@ -714,14 +731,14 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       if (cap < minimum) return null;
       const lane = bounds(accessLane);
       const bayBounds = layout.bays.map(bounds);
-      const frontageFor = (plate: Ring) => condoFrontage(plate, localPlot, accessLane, bayBounds, localStreet);
+      const frontageFor = (plate: Ring, water?: Region) => condoFrontage(plate, localPlot, accessLane, bayBounds, localStreet, water);
       const accepts = (trial: Ring) => {
         const access = frontageFor(trial);
         return laterRows ? access?.kind === 'street' : access !== null;
       };
       const plate = laterRows ? fitCondoPlateNearStreet(available, minimum, cap, lane, frontageLength, accepts)
         : fitCondoPlate(available, minimum, cap, lane, accepts);
-      const access = plate && frontageFor(plate);
+      const access = plate && frontageFor(plate, localWater);
       return plate && access ? candidate(condoDesign, plate.map(toWorld), toWorldLayout(layout), null, access) : null;
     }
 

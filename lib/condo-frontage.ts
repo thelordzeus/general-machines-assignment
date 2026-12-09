@@ -1,6 +1,6 @@
-import { subtract } from './clipping';
+import { areaTolerance, intersect, subtract } from './clipping';
 import { aisleWidth, frontageOpening, parkingAisle } from './fitting';
-import { bounds, rectangle, ringRegion } from './geometry';
+import { areaOf, bounds, rectangle, ringRegion } from './geometry';
 import type { Region, Ring } from './types';
 
 // Length comparisons allow for coordinate transform roundoff, below the clipping grid.
@@ -10,7 +10,7 @@ type Box = ReturnType<typeof bounds>;
 
 export type CondoFrontage =
   | { kind: 'street'; distance: number; facing: number; minimum: number }
-  | { kind: 'court'; depth: number; length: number; minimum: number };
+  | { kind: 'court'; depth: number; length: number; minimum: number; water?: { courtArea: number; approachArea: number } };
 
 function overlap(firstStart: number, firstEnd: number, secondStart: number, secondEnd: number) {
   return Math.min(firstEnd, secondEnd) - Math.max(firstStart, secondStart);
@@ -54,7 +54,7 @@ function clearStripLength(plot: Region, bays: Box[], left: number, right: number
 }
 
 export function condoFrontage(
-  plate: Ring, plot: Region, accessLane: Ring, bays: Box[], street: Ring,
+  plate: Ring, plot: Region, accessLane: Ring, bays: Box[], street: Ring, mappedWater: Region = [],
 ): CondoFrontage | null {
   const frontageStart = street[0][0];
   const frontageEnd = street[street.length - 1][0];
@@ -76,12 +76,16 @@ export function condoFrontage(
   const span = clearCourtSpan(plot, bays, plateBounds, lane);
   if (!span) return null;
   const [courtLeft, courtRight] = span;
+  const countedGround = mappedWater.length ? ringRegion(rectangle(courtLeft, courtStart, courtRight, bottom)) : [];
   let length = overlap(courtLeft, courtRight, left, right);
   if (length <= roundoff) return null;
   if (length < minimum - roundoff) {
     // A side strip counts only through a clear corner of the same depth as the front court.
     function adjoiningLength(from: number, to: number) {
       const clear = clearStripLength(plot, bays, from, to, courtStart, top);
+      if (countedGround.length && clear > courtDepth + roundoff) {
+        countedGround.push([rectangle(from, courtStart, to, courtStart + clear)]);
+      }
       return Math.max(0, clear - courtDepth);
     }
     if (courtLeft <= left + roundoff) length += adjoiningLength(left - courtDepth, left);
@@ -95,5 +99,14 @@ export function condoFrontage(
   if (subtract(requiredAisle, ringRegion(accessLane)).length || subtract(requiredAisle, plot).length) return null;
   if (bays.some((bay) => overlap(lane.left, lane.right, bay.left, bay.right) > roundoff
     && overlap(lane.bottom, lane.top, bay.bottom, bay.top) > roundoff)) return null;
-  return { kind: 'court', depth: courtDepth, length, minimum };
+
+  const access = { kind: 'court', depth: courtDepth, length, minimum } as const;
+  if (!countedGround.length) return access;
+  // The court needs the aisle only as far as its entrance. The driveway and
+  // aisle check considers the rest separately.
+  const approach = courtStart > lane.bottom
+    ? intersect(requiredAisle, ringRegion(rectangle(lane.left, lane.bottom, lane.right, courtStart))) : [];
+  const courtArea = areaOf(intersect(countedGround, mappedWater));
+  const approachArea = areaOf(intersect(approach, mappedWater));
+  return courtArea > areaTolerance || approachArea > areaTolerance ? { ...access, water: { courtArea, approachArea } } : access;
 }

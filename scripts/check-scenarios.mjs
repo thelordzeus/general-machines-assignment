@@ -15,6 +15,8 @@ const roundedDiagonal = ([x, y]) => [x * Math.cos(angle) - (y + 32) * Math.sin(a
   x * Math.sin(angle) + (y + 32) * Math.cos(angle) - 32].map((value) => Math.round(value * 100) / 100);
 const diagonal = rectangle.map(roundedDiagonal);
 const wetParcel = [[-52, -65], [3, -65], [3, -115], [-52, -115]];
+const wetCourtLot = [[-5, 0], [5, 0], [5, -28], [20, -28], [20, -83], [-45, -83], [-45, -28], [-5, -28]];
+const wetApproachLot = [[-23, -34], [-17, -34], [-17, -56], [10, -56], [10, -100], [-50, -100], [-50, -56], [-23, -56]];
 const roundedPlantingLot = [[-48.01, -10.02], [33.94, 8.45], [48.01, -53.98], [-33.94, -72.45]];
 const splitDiagonal = splitFrontage.map(roundedDiagonal);
 const diagonalBend = [[-42, 0], [-38, 0], [-34, -0.12], [42, -2.4], [42, -64], [-42, -64]].map(roundedDiagonal);
@@ -30,7 +32,7 @@ const filedDeed = [[-41.935, 0], [41.935, 0], [39.95, -20.246160363926865], [38.
   [-5.9, -65.09653568090484], [-10.4, -64.47685892114592], [-45.9, -63.84702352598111]];
 const mirroredCondoLots = [
   [[5, 0], [-5, 0], [-5, -12], [-17, -12], [-17, -57], [36, -57], [36, -12], [5, -12]],
-  [[-5, 0], [5, 0], [5, -28], [20, -28], [20, -83], [-45, -83], [-45, -28], [-5, -28]],
+  wetCourtLot,
   [[8, 0], [-8, 0], [-8, -24], [-29, -24], [-29, -78], [18, -78], [18, -24], [8, -24]],
   [[8, 0], [-8, 0], [-8, -22], [-43, -22], [-43, -81], [16, -81], [16, -22], [8, -22]],
   [[-8, 0], [8, 0], [8, -28], [20, -28], [20, -83], [-45, -83], [-45, -28], [-8, -28]],
@@ -72,6 +74,7 @@ function clippedArea(subject, clip, operation, coordinateScale = precision) {
 const difference = (a, b) => clippedArea(a, b, clipping.ClipType.ctDifference);
 const overlap = (a, b) => clippedArea(a, b, clipping.ClipType.ctIntersection);
 const closeTo = (value, expected, message) => assert.ok(Math.abs(value - expected) < tolerance, `${message}: ${value} vs ${expected}`);
+const rectangleRegion = (left, bottom, right, top) => [[[[left, top], [right, top], [right, bottom], [left, bottom]]]];
 
 function verifyPlantingRings(region) {
   const orientation = ([ax, ay], [bx, by], [x, y]) => (bx - ax) * (y - ay) - (by - ay) * (x - ax);
@@ -255,7 +258,7 @@ function furthestClearBoundary(start, end, clear) {
   return start;
 }
 
-function verifyFlagLotFrontage(result, input) {
+function verifyFlagLotFrontage(result, input, courtStatus = 'pass') {
   const condo = verifyTallerCondo(result, input);
   // These mirrored fixtures share a horizontal road and extend toward negative y.
   const xs = condo.footprint.map(([x]) => x);
@@ -268,21 +271,21 @@ function verifyFlagLotFrontage(result, input) {
   const width = right - left;
   const perimeter = 2 * (width + back - front);
   const frontageCheck = condo.checks.find(({ id }) => id === 'front-court');
-  assert.equal(frontageCheck.status, 'pass');
   if (frontageCheck.label === 'Street-facing façade') {
+    assert.equal(frontageCheck.status, 'pass');
     const ends = input.parcel.slice(0, 2).map(([x]) => x);
     const facing = Math.min(right, Math.max(...ends)) - Math.max(left, Math.min(...ends));
     assert.ok(front <= 20 + tolerance && facing > perimeter / 8 - tolerance);
   } else {
     assert.equal(frontageCheck.label, 'Connected front court');
+    assert.equal(frontageCheck.status, courtStatus);
     const laneX = condo.accessLane.map(([x]) => x);
     const laneLeft = Math.min(...laneX);
     const laneRight = Math.max(...laneX);
     assert.ok(laneRight - laneLeft >= 6 - 1e-7 && frontageY - Math.min(...condo.accessLane.map(([, y]) => y)) >= front - 12 - 1e-7);
     const stalls = condo.parking.map((bay) => [bay]);
     function clear(from, to, end = front) {
-      const court = [[[[from, frontageY - end], [to, frontageY - end],
-        [to, frontageY - front + 12], [from, frontageY - front + 12]]]];
+      const court = rectangleRegion(from, frontageY - end, to, frontageY - front + 12);
       return difference(court, [[input.parcel]]) < 1e-7 && overlap(court, stalls) < 1e-7;
     }
     assert.ok(clear(laneLeft, laneRight), 'The full lane width enters the clear court');
@@ -553,6 +556,8 @@ await scenario('Mapped water crosses the Taller Condo footprint, bays, aisle and
   assert.match(checks.access.value, /192\.42 m².*mapped water/);
   assert.match(checks.plant.value, /629\.67 m² dry.*859\.16 m² mapped water excluded/);
   assert.match(checks['water-overlap'].requirement, /legal boundary/);
+  assert.equal(checks['front-court'].label, 'Street-facing façade');
+  assert.equal(checks['front-court'].status, 'pass');
 });
 
 for (const [name, parcel] of [
@@ -942,9 +947,27 @@ await Promise.all([complexEvaluation, localServer ? verifyConcurrentRequests() :
 
 for (const [index, parcel] of mirroredCondoLots.entries()) {
   const priorArea = [1_319.79, 2_159.79, 2_519.76, 3_359.76, 3_239.76][index];
+  const wetCourt = parcel === wetCourtLot;
   const restored = await scenario(`Taller Condo finds the previously missed layout on flag lot ${index + 1}`, parcel, {}, (result, input) => {
-    const condo = verifyFlagLotFrontage(result, input);
+    const condo = verifyFlagLotFrontage(result, input, wetCourt ? 'review' : 'pass');
     assert.ok(condo.floorArea >= priorArea - tolerance, 'The recovered flag-lot fit retains at least its prior gross area');
+    if (wetCourt) {
+      const water = result.tallerCondo.siteReview.waterOverlap;
+      const [left, right] = [Math.min(...condo.footprint.map(([x]) => x)), Math.max(...condo.accessLane.map(([x]) => x))];
+      const front = Math.max(...condo.footprint.map(([, y]) => y));
+      const court = (from) => rectangleRegion(from, front, right, front + 12);
+      const laneLeft = Math.min(...condo.accessLane.map(([x]) => x));
+      const dryLeft = furthestClearBoundary(laneLeft, left, (from) => overlap(court(from), water) < 1e-7);
+      assert.equal(condo.storeys, 8);
+      assert.equal(condo.parking.length, 30);
+      closeTo(condo.floorArea, 3_599.76, 'Keep the modeled layout available for review');
+      closeTo(overlap(court(left), water), 22.422316, 'Mapped water inside the counted full-depth court');
+      closeTo(right - dryLeft, 13.246848, 'The full-depth dry court connected to the lane');
+      const check = condo.checks.find(({ id }) => id === 'front-court');
+      assert.match(check.value, /22\.42 m² of the court/);
+      assert.match(check.requirement, /20\.465 m.*surveyed water boundary/);
+      for (const id of ['access', 'parking']) assert.equal(condo.checks.find((check) => check.id === id).status, 'pass');
+    }
   });
   const mirrored = parcel.map(([x, y]) => [-x, y]);
   await scenario(`Taller Condo retains the height, size and parking on mirrored flag lot ${index + 1}`, mirrored, {}, (result, input) => {
@@ -953,8 +976,42 @@ for (const [index, parcel] of mirroredCondoLots.entries()) {
     assert.equal(condo.storeys, expected.storeys);
     assert.equal(condo.parking.length, expected.parking.length);
     closeTo(condo.floorArea, expected.floorArea, 'Mirroring preserves gross floor area');
+    if (wetCourt) {
+      assert.ok(result.tallerCondo.siteReview.waterOverlapArea > 150, 'Water elsewhere on the reflected parcel does not affect the court');
+      assert.match(condo.checks.find(({ id }) => id === 'front-court').value, /12 m deep · 42\.61 m long/);
+    }
   });
 }
+
+await scenario('Dry translation preserves the 41.276 m connected front court', wetCourtLot.map(([x, y]) => [x, y + 25]), {}, (result, input) => {
+  const condo = verifyFlagLotFrontage(result, input);
+  assert.equal(result.tallerCondo.siteReview.waterOverlapArea, 0);
+  closeTo(condo.floorArea, 3_599.76, 'Dry translation keeps the same floor area');
+  assert.match(condo.checks.find(({ id }) => id === 'front-court').value, /12 m deep · 41\.276 m long/);
+});
+
+await scenario('Mapped water interrupts the road-to-court approach', wetApproachLot, {}, (result, input) => {
+  const condo = verifyFlagLotFrontage(result, input, 'review');
+  const water = result.tallerCondo.siteReview.waterOverlap;
+  const courtStart = Math.max(...condo.footprint.map(([, y]) => y)) + 12;
+  const approach = rectangleRegion(-23, courtStart, -17, -34);
+  closeTo(overlap(approach, water), 41.143808, 'Water before the court starts');
+  closeTo(overlap([[condo.accessLane]], water), 111.194228, 'Water along the entire parking aisle');
+  closeTo(overlap(rectangleRegion(-23, -72, -17, -71), water), 6, 'Mapped water covers the full six-metre approach');
+  const court = condo.checks.find(({ id }) => id === 'front-court');
+  assert.match(court.value, /205\.07 m² of the court and 41\.14 m² of the road-to-court approach/);
+  assert.match(court.requirement, /16\.963 m.*surveyed water boundary/);
+  assert.equal(condo.checks.find(({ id }) => id === 'access').status, 'review');
+});
+
+await scenario('East-shifted court and approach remain dry on a partly wet plot', wetApproachLot.map(([x, y]) => [x + 40, y]), {}, (result, input) => {
+  const condo = verifyFlagLotFrontage(result, input);
+  const { waterOverlapArea, waterOverlap } = result.tallerCondo.siteReview;
+  closeTo(waterOverlapArea, 118.53736, 'The shifted plot still has mapped water');
+  assert.equal(overlap([[condo.accessLane]], waterOverlap), 0);
+  assert.equal(condo.checks.find(({ id }) => id === 'access').status, 'pass');
+  assert.match(condo.checks.find(({ id }) => id === 'front-court').value, /12 m deep · 24\.839 m long/);
+});
 
 for (const sign of [1, -1]) {
   await scenario(`Delayed parking row on a 15.8 m frontage${sign === -1 ? ' (reflected)' : ''}`,
