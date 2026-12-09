@@ -54,10 +54,10 @@ const ringArea = (ring) => Math.abs(ring.reduce((sum, [x, y], i) => {
 const regionArea = (region) => region.reduce((sum, [outer, ...holes]) =>
   sum + ringArea(outer) - holes.reduce((total, ring) => total + ringArea(ring), 0), 0);
 
-function clippedArea(subject, clip, operation) {
+function clippedArea(subject, clip, operation, coordinateScale = precision) {
   function paths(region) {
     return region.flatMap((polygon) => polygon.map((ring, i) => {
-      const path = ring.map(([x, y]) => ({ X: Math.round(x * precision), Y: Math.round(y * precision) }));
+      const path = ring.map(([x, y]) => ({ X: Math.round(x * coordinateScale), Y: Math.round(y * coordinateScale) }));
       return clipping.Clipper.Orientation(path) === (i === 0) ? path : path.reverse();
     }));
   }
@@ -66,7 +66,7 @@ function clippedArea(subject, clip, operation) {
   engine.AddPaths(paths(clip), clipping.PolyType.ptClip, true);
   const result = [];
   engine.Execute(operation, result, clipping.PolyFillType.pftNonZero, clipping.PolyFillType.pftNonZero);
-  return Math.abs(result.reduce((sum, path) => sum + clipping.Clipper.Area(path), 0)) / precision ** 2;
+  return Math.abs(result.reduce((sum, path) => sum + clipping.Clipper.Area(path), 0)) / coordinateScale ** 2;
 }
 
 const difference = (a, b) => clippedArea(a, b, clipping.ClipType.ctDifference);
@@ -561,9 +561,16 @@ for (const [name, parcel] of [
 ]) {
   await scenario(name, parcel, {}, (result, input) => {
     const condo = verifyTallerCondo(result, input);
-    const water = result.tallerCondo.siteReview.waterOverlap;
+    const { road, setbackRegion, siteReview } = result.tallerCondo;
+    const water = siteReview.waterOverlap;
     closeTo(condo.floorArea, 5_759.76, 'Clipping preserves the rounded lot fit');
     assert.equal(condo.parking.length, 48);
+    const [[roadX, roadY]] = road.near;
+    const [nx, ny] = road.inward;
+    const frontDepth = Math.min(...condo.footprint.map(([x, y]) => (x - roadX) * nx + (y - roadY) * ny));
+    assert.ok(condo.height <= 2 * (input.roadWidth + frontDepth) + 1e-9, 'Raw roof stays within the modeled street plane');
+    assert.ok(clippedArea([[condo.footprint]], setbackRegion, clipping.ClipType.ctDifference, 1_000_000) < 1e-6,
+      'Raw rounded plate stays inside the reported setback region');
     assert.ok(overlap(condo.paving, [[condo.footprint]]) < 0.005);
     for (const planting of [condo.planting, condo.allowance.planting, condo.explanation.examplePlanting]) {
       verifyPlantingRings(planting);

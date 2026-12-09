@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
-import { areaTolerance, combine, contains, expand, intersect, subtract, subtractPlanting } from './clipping';
+import { areaTolerance, combine, contains, expand, grid, intersect, subtract, subtractPlanting } from './clipping';
 import { condoFrontage } from './condo-frontage';
 import type { CondoFrontage } from './condo-frontage';
 import {
@@ -346,7 +346,8 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
   const privateBands = combine(privateEdges.map(([p, q]) => setbackBuffer(p, q, privateSetback)));
   const frontSpace = halfPlane(origin, inward, frontSetback);
   const heightDepth = buildingHeight / streetHeightSlope - roadWidth;
-  const roofSpace = halfPlane(origin, inward, Math.max(frontSetback, heightDepth));
+  const groundStartDepth = Math.max(frontSetback, heightDepth);
+  const roofSpace = halfPlane(origin, inward, groundStartDepth);
   const inset = subtract(plot, privateBands);
   const setbackGround = intersect(inset, frontSpace);
   const heightLimit = Math.min(profileHeight, Math.max(0, ...setbackGround.flat(2).map((point) => heightAt(depthOf(point)))));
@@ -694,7 +695,10 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     }
     const minimumBays = parkingBayMinimum(true, minimumPlate * storeys, 0);
     const maximumBays = Math.min(surfaceBayUpperBound(localPlot), parkingBayMinimum(true, maximumPlate * storeys, 0), roadWidth < 6 ? 14 : Infinity);
-    const localGround = buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
+    // Reprojection can round the streetward edge toward the road. Clip to the inward grid line.
+    const fittingDepth = Math.ceil(groundStartDepth * grid - 1e-8) / grid;
+    const localGround = intersect(buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal))),
+      halfPlane([0, 0], [0, 1], fittingDepth));
     let placed: Concept | null = null;
     let foundAisle = false;
 
