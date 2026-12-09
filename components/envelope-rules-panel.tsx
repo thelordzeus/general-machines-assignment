@@ -1,4 +1,5 @@
 import { ArrowUpRight, Layers3 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { envelopeRuleIds, envelopeRules, ruleStatusLabel } from '@/lib/envelope-rules';
 import { sources } from '@/lib/site';
 import type { Concept, EnvelopeRuleId, Evaluation, RuleBasis } from '@/lib/types';
@@ -7,12 +8,13 @@ const areaNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const detailNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const distanceNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 3 });
 
-export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pending, onSelect, onBasis }: {
+export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pending, failureFeedback, onSelect, onBasis }: {
   evaluation: Evaluation | null;
   concept: Concept | null;
   selected: EnvelopeRuleId | null;
   basis: RuleBasis;
   pending: boolean;
+  failureFeedback?: ReactNode;
   onSelect: (id: EnvelopeRuleId | null) => void;
   onBasis: (basis: RuleBasis) => void;
 }) {
@@ -85,6 +87,6 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
           </div>
         </>}
       </div>
-    </div> : <p className="rule-panel-empty">{pending ? 'Updating rules…' : evaluation?.message ?? 'Finish the plot outline to see its limits.'}</p>}
+    </div> : <p className="rule-panel-empty">{failureFeedback ?? (pending ? 'Updating rules…' : evaluation?.message ?? 'Finish the plot outline to see its limits.')}</p>}
   </section>;
 }
