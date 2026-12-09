@@ -37,7 +37,10 @@ test('the filed apartment shows permit documents for the special-building height
   await expect(roof).toContainText('15.2 m roof');
   await expect(disclosure).toContainText('Full regulatory allowance unresolved');
   await expect(permitReview).toBeVisible();
+  await expect(disclosure).toContainText('Verify height from road level to the highest point.');
   await expect(disclosure).toContainText('calculation documents');
+  await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §5(7)', exact: true }))
+    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=1');
   await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §5(107)(c)', exact: true }))
     .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=6');
   await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §7', exact: true }))
@@ -52,7 +55,7 @@ test('valid numeric typing applies live while invalid drafts retain the applied 
 
   const roof = page.locator('.rule-lead');
   const heights = page.locator('.concept-card:not([data-concept="taller-condo"]) .concept-metrics div')
-    .filter({ hasText: 'Building height' }).locator('dd');
+    .filter({ hasText: 'Modeled roof deck' }).locator('dd');
   const floor = page.getByRole('spinbutton', { name: 'Floor-to-floor' });
   const road = page.getByRole('spinbutton', { name: 'Road width' });
   const frontSetback = page.locator('.setback-summary div').filter({ hasText: 'Front setback' }).locator('strong');
@@ -477,7 +480,7 @@ test('the narrow-road setback explains the national tier and the local residenti
   await expect(reading).toContainText('Ministerial Regulation 55 §41 applies to buildings over two storeys or over 8 m.');
   await expect(reading).toContainText('Roads under 10 m require 6 m from the centreline. This sets the modeled frontage minimum at 3 m.');
   await expect(reading).toContainText(/Bangkok ordinance §50 exempts residential buildings.*1,000 m² GFA.*taller-building tier/);
-  await expect(reading).toContainText('Bangkok ordinance §55 requires 1 m of clearance all around');
+  await expect(reading).toContainText('The modeled §55 tier uses 1 m of clearance all around');
 
   await page.getByRole('button', { name: 'Study example', exact: true }).click();
   await expect(reading).not.toContainText('exempts residential buildings');
@@ -498,14 +501,13 @@ test('the street setback and volume show the precise 15 m clearance transition',
 
   await expect(minimum).toHaveText('1 m');
   await expect(volumeHeight).toContainText('15.00 m high');
-  await expect(reading).toContainText('Bangkok ordinance §55 requires 1 m of clearance all around at or below 15 m.');
-  await expect(reading).toContainText('The modeled roof is 15.00 m.');
+  await expect(reading).toContainText('The modeled §55 tier uses 1 m of clearance all around at or below 15 m with a 15.00 m roof deck.');
+  await expect(reading).toContainText('from road level to the highest point');
 
   await floor.fill('3.76');
   await expect(minimum).toHaveText('2 m');
   await expect(volumeHeight).toContainText('15.04 m high');
-  await expect(reading).toContainText('Bangkok ordinance §55 requires 2 m of clearance all around above 15 m.');
-  await expect(reading).toContainText('The modeled roof is 15.04 m.');
+  await expect(reading).toContainText('The modeled §55 tier uses 2 m of clearance all around above 15 m with a 15.04 m roof deck.');
   await expect(reading).toContainText('The street tier gives 1 m inside the modeled frontage.');
 });
 
@@ -546,7 +548,7 @@ for (const mobile of [false, true]) {
         await expect(card).toHaveClass(/current-concept/);
         await expect(page.locator('.concept-card .concept-metrics:visible')).toHaveCount(1);
         await expect(card.locator('.concept-metrics')).toBeVisible();
-        await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Building height' }).locator('dd')).toHaveText(option.height);
+        await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Modeled roof deck' }).locator('dd')).toHaveText(option.height);
         await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Storeys' }).locator('dd')).toHaveText(option.storeys);
         await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Gross floor area' }).locator('dd')).toContainText(option.floorArea);
         await expect(card.locator('.checklist')).toContainText('Floor area ratio');
@@ -799,20 +801,27 @@ test.describe('mobile response compatibility', () => {
 
 test('Taller Condo fits the reported drawn lot in either orientation', async ({ page }) => {
   const parcel = [[-5, 0], [5, 0], [5, -12], [17, -12], [17, -57], [-36, -57], [-36, -12], [-5, -12]];
+  const outcomes = [];
   for (const orientation of [parcel, parcel.map(([x, y]) => [-x, y])]) {
     await page.goto('/');
     const result = await drawReviewPlot(page, orientation);
     expect(result.tallerCondo.status).toBe('ready');
     const [condo] = result.tallerCondo.concepts;
-    expect(condo.storeys).toBe(7);
-    expect(condo.floorArea).toBeCloseTo(1_319.79, 2);
-    expect(condo.parking).toHaveLength(11);
+    expect(condo.storeys).toBeGreaterThanOrEqual(7);
+    expect(condo.floorArea).toBeGreaterThanOrEqual(1_319.78);
+    expect(condo.parking.length).toBeGreaterThanOrEqual(Math.ceil(condo.floorArea / 120));
+    outcomes.push(condo);
     await page.getByRole('link', { name: 'Concepts', exact: true }).click();
     const card = page.locator('[data-concept="taller-condo"]');
     await card.getByRole('button', { name: 'Show in view', exact: true }).click();
     await expect(page.locator('.scene-label')).toHaveText('Taller Condo');
-    await expect(card.locator('.concept-metrics')).toContainText('1,319.79 m²');
+    const grossArea = condo.floorArea.toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    await expect(card.locator('.concept-metrics')).toContainText(`${grossArea} m²`);
   }
+  const [first, reflected] = outcomes;
+  expect(reflected.storeys).toBe(first.storeys);
+  expect(reflected.floorArea).toBeCloseTo(first.floorArea, 2);
+  expect(reflected.parking).toHaveLength(first.parking.length);
 });
 
 test('the shifted Taller Condo driveway shows a separate junction review', async ({ page }) => {

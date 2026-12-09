@@ -120,7 +120,7 @@ function ConceptPanel({ option, concept, reason, active, selectable, needsSiteRe
       <p className="concept-description">{concept.description}{proposedCondo && concept.storeys < condoTarget.storeys && ` The eight-storey target did not fit. This layout fits at ${concept.storeys} storeys.`}</p>
       <dl className="concept-metrics">
         <div><dt>Storeys</dt><dd>{concept.storeys}</dd></div>
-        <div><dt>Building height</dt><dd>{proposedCondo ? formatStudyHeight(concept.height) : <>{format.format(concept.height)} <span>m</span></>}</dd></div>
+        <div><dt>Modeled roof deck</dt><dd>{proposedCondo ? formatStudyHeight(concept.height) : <>{format.format(concept.height)} <span>m</span></>}</dd></div>
         <div><dt>Area per floor</dt><dd>{fixed.format(concept.footprintArea)} <span>m²</span></dd></div>
         <div><dt>Gross floor area</dt><dd>{(proposedCondo ? fixed : format).format(concept.floorArea)} <span>m²</span></dd></div>
       </dl>
@@ -605,8 +605,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             <h3>Full regulatory allowance unresolved</h3><p>{evaluation.fullAllowance.explanation}</p>
             {evaluation.explanation && evaluation.explanation.selectedHeight > 15 && <>
               <p><strong>Special building permit review</strong></p>
-              <p>A measured height over 15 m meets the height criterion for a special building. Verify the proposed height and include the required calculation documents with the construction permit application if the class applies.</p>
+              <p>The modeled roof deck is above 15 m. Verify height from road level to the highest point. More than 15 m on that datum meets the special-building height criterion and requires calculation documents with the permit application.</p>
               <div className="rule-sources">
+                <a className="rule-source" href={sources.heightDatumLaw} target="_blank" rel="noreferrer">Bangkok ordinance §5(7)<ArrowUpRight /></a>
                 <a className="rule-source" href={sources.classificationLaw} target="_blank" rel="noreferrer">Bangkok ordinance §5(107)(c)<ArrowUpRight /></a>
                 <a className="rule-source" href={sources.buildingPermitLaw} target="_blank" rel="noreferrer">Bangkok ordinance §7<ArrowUpRight /></a>
               </div>

@@ -7,28 +7,33 @@ interface BlockArea {
   name: string;
   storeys: number;
   roofHeight: number;
+  roadToHighestPoint?: number;
   grossArea: number;
   farArea: number;
 }
 
-export function largeBuildingAreaThreshold(roofHeight: number) {
-  return roofHeight >= 15 ? 1_000 : 2_000;
+export function largeBuildingAreaThreshold(roofDeckHeight: number) {
+  return roofDeckHeight >= 15 ? 1_000 : 2_000;
 }
 
-export function classifyBlock(roofHeight: number, grossArea: number) {
+export function classifyBlock(roofDeckHeight: number, grossArea: number, roadToHighestPoint?: number) {
   return {
-    large: grossArea > largeBuildingAreaThreshold(roofHeight),
+    large: grossArea > largeBuildingAreaThreshold(roofDeckHeight),
     extraLarge: grossArea >= extraLargeFloorArea,
-    highRise: roofHeight >= highRiseHeight,
-    specialByHeight: roofHeight > 15,
+    highRise: roofDeckHeight >= highRiseHeight,
+    specialByHeight: roadToHighestPoint === undefined ? null : roadToHighestPoint > 15,
   };
+}
+
+export function allAroundClearance(roadToHighestPoint: number, smallHouse: boolean) {
+  return roadToHighestPoint > 15 ? 2 : smallHouse ? 0 : 1;
 }
 
 export function classifyScheme(blocks: BlockArea[], plotArea: number) {
   const grossArea = blocks.reduce((sum, block) => sum + block.grossArea, 0);
   const farArea = blocks.reduce((sum, block) => sum + block.farArea, 0);
   return { grossArea, farArea, far: farArea / plotArea, blocks: blocks.map((block) => ({
-    ...block, classification: classifyBlock(block.roofHeight, block.grossArea),
+    ...block, classification: classifyBlock(block.roofHeight, block.grossArea, block.roadToHighestPoint),
   })) };
 }
 

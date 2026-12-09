@@ -242,16 +242,28 @@ function verifyTallerCondo(result, input) {
   return condo;
 }
 
+function furthestClearBoundary(start, end, clear) {
+  if (clear(end)) return end;
+  for (let i = 0; i < 24; i++) {
+    const middle = (start + end) / 2;
+    if (clear(middle)) start = middle;
+    else end = middle;
+  }
+  return start;
+}
+
 function verifyFlagLotFrontage(result, input) {
   const condo = verifyTallerCondo(result, input);
   // These mirrored fixtures share a horizontal road and extend toward negative y.
   const xs = condo.footprint.map(([x]) => x);
-  const depths = condo.footprint.map(([, y]) => -y);
+  const frontageY = input.parcel[0][1];
+  const depths = condo.footprint.map(([, y]) => frontageY - y);
   const left = Math.min(...xs);
   const right = Math.max(...xs);
   const front = Math.min(...depths);
+  const back = Math.max(...depths);
   const width = right - left;
-  const perimeter = 2 * (width + Math.max(...depths) - front);
+  const perimeter = 2 * (width + back - front);
   const frontageCheck = condo.checks.find(({ id }) => id === 'front-court');
   assert.equal(frontageCheck.status, 'pass');
   if (frontageCheck.label === 'Street-facing façade') {
@@ -260,13 +272,26 @@ function verifyFlagLotFrontage(result, input) {
     assert.ok(front <= 20 + tolerance && facing > perimeter / 8 - tolerance);
   } else {
     assert.equal(frontageCheck.label, 'Connected front court');
-    const court = [[[[left, -front], [right, -front], [right, 12 - front], [left, 12 - front]]]];
-    assert.ok(width + tolerance >= perimeter / 6);
-    assert.ok(difference(court, [[input.parcel]]) < tolerance);
-    assert.ok(condo.parking.every((bay) => overlap(court, [[bay]]) < tolerance));
     const laneX = condo.accessLane.map(([x]) => x);
-    const connection = Math.min(right, Math.max(...laneX)) - Math.max(left, Math.min(...laneX));
-    assert.ok(connection >= 6 - tolerance && Math.min(...condo.accessLane.map(([, y]) => y)) < 12 - front);
+    const laneLeft = Math.min(...laneX);
+    const laneRight = Math.max(...laneX);
+    assert.ok(laneRight - laneLeft >= 6 - 1e-7 && frontageY - Math.min(...condo.accessLane.map(([, y]) => y)) >= front - 12 - 1e-7);
+    const stalls = condo.parking.map((bay) => [bay]);
+    function clear(from, to, end = front) {
+      const court = [[[[from, frontageY - end], [to, frontageY - end],
+        [to, frontageY - front + 12], [from, frontageY - front + 12]]]];
+      return difference(court, [[input.parcel]]) < 1e-7 && overlap(court, stalls) < 1e-7;
+    }
+    assert.ok(clear(laneLeft, laneRight), 'The full lane width enters the clear court');
+    const courtLeft = furthestClearBoundary(laneLeft, Math.min(left, laneLeft), (x) => clear(x, laneRight));
+    const courtRight = furthestClearBoundary(laneRight, Math.max(right, laneRight), (x) => clear(laneLeft, x));
+    let length = Math.min(right, courtRight) - Math.max(left, courtLeft);
+    assert.ok(length > 0, 'The court reaches the frontage of the block');
+    if (length + tolerance < perimeter / 6) {
+      if (courtLeft <= left + 1 / precision) length += furthestClearBoundary(front, back, (depth) => clear(left - 12, left, depth)) - front;
+      if (courtRight >= right - 1 / precision) length += furthestClearBoundary(front, back, (depth) => clear(right, right + 12, depth)) - front;
+    }
+    assert.ok(length + tolerance >= perimeter / 6, 'The connected clear length reaches one sixth of the perimeter');
   }
   return condo;
 }
@@ -730,6 +755,20 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
   assert.ok(condo.floorArea > 2_000);
   closeTo(condo.plantedArea, 3_624.03, 'Filed planting area stays dry');
   for (const id of ['parking', 'access', 'plant']) assert.equal(condo.checks.find((item) => item.id === id).status, 'pass');
+  const streetHeight = condo.explanation.rules['street-height'].concept;
+  assert.ok(Math.abs(streetHeight.limit - 22.95) < 1e-9);
+  assert.equal(streetHeight.used, 22.95);
+  assert.equal(streetHeight.margin, 0);
+  assert.ok(Math.abs(streetHeight.limit - 23.15 + 0.2) < 1e-9, 'A 23.15 m highest point at the same edge exceeds the plane');
+  const heightCheck = condo.checks.find(({ id }) => id === 'height');
+  assert.equal(heightCheck.status, 'review');
+  assert.match(heightCheck.value, /22\.95 m modeled roof deck/);
+  assert.match(heightCheck.requirement, /22\.95 m modeled limit.*0 m modeled margin.*highest point/);
+  assert.ok(heightCheck.sources.some(({ label, href }) => label.includes('§5(7)') && href.endsWith('#page=1')));
+  const specialBuilding = condo.checks.find(({ id }) => id === 'special-building');
+  assert.equal(specialBuilding.status, 'review');
+  assert.match(specialBuilding.requirement, /more than 15 m from road level to the highest point/);
+  assert.ok(specialBuilding.sources.some(({ label, href }) => label.includes('§7') && href.endsWith('#page=7')));
   assert.equal(condo.checks.find(({ id }) => id === 'fire-alarm').status, 'review');
   assert.equal(condo.checks.find(({ id }) => id === 'road-continuation').status, 'pass');
   const bridge = condo.checks.find(({ id }) => id === 'bridge-approach');
@@ -796,6 +835,23 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
     }
   }
 });
+
+await scenario('Compact 14.999 m deck keeps the modeled §55 tier and flags the highest point',
+  [[-30, -5], [30, -5], [30, -55], [-30, -55]],
+  { roadWidth: 10, storeys: 4, floorHeight: 14.999 / 4 }, (result, input) => {
+    verifyFits(result, input);
+    assert.equal(result.frontSetback, 1);
+    assert.equal(result.profileFloorArea, 1_999.99);
+    assert.equal(result.explanation.selectedHeight, 14.999);
+    for (const { checks } of result.concepts) {
+      const highestPoint = checks.find(({ id }) => id === 'special-building');
+      assert.equal(highestPoint.status, 'review');
+      assert.match(highestPoint.value, /14\.999 m modeled roof deck/);
+    }
+    const frontage = result.concepts[0].checks.find(({ id }) => id === 'front');
+    assert.equal(frontage.status, 'review');
+    assert.match(frontage.requirement, /§55.*2 m.*above 15 m/);
+  });
 
 await scenario('Filed 8 m scenario moves both the clearance line and height-plane base', filedDeed, { roadWidth: 8 }, (result, input) => {
   verifyFits(result, input);
@@ -965,3 +1021,17 @@ await scenario('Two footprint caps can govern together', [[-9.5, 0], [9.5, 0], [
       closeTo(explanation.footprintLimit, 150, 'Both ceilings are at the same floor plate');
     }
   });
+
+const auditedCourtFlag = [[-3, -4], [3, -4], [3, -26], [30, -26], [30, -70], [-30, -70], [-30, -26], [-3, -26]];
+const courtFlag = await scenario('Audited 6 m-neck flag fits a connected court', auditedCourtFlag, {}, (result, input) => {
+  const condo = verifyFlagLotFrontage(result, input);
+  assert.ok(condo.floorArea >= 1_008 - tolerance, 'The fit reaches the audited hand-laid plate area');
+  assert.equal(condo.checks.find(({ id }) => id === 'front-court').label, 'Connected front court');
+});
+await scenario('Reflected 6 m-neck flag retains its court fit', auditedCourtFlag.map(([x, y]) => [-x, y]), {}, (result, input) => {
+  const condo = verifyFlagLotFrontage(result, input);
+  const [expected] = courtFlag.tallerCondo.concepts;
+  assert.equal(condo.storeys, expected.storeys);
+  assert.equal(condo.parking.length, expected.parking.length);
+  closeTo(condo.floorArea, expected.floorArea, 'The reflection preserves court fit and gross area');
+});

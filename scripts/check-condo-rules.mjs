@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyBlock, classifyScheme, filedCondoBlocks, openingFacadeSpacing, parkingBayMinimum } from '../lib/condo-rules.ts';
+import { condoFrontage } from '../lib/condo-frontage.ts';
+import { allAroundClearance, classifyBlock, classifyScheme, filedCondoBlocks, openingFacadeSpacing, parkingBayMinimum } from '../lib/condo-rules.ts';
+import { bounds, rectangle, ringRegion } from '../lib/geometry.ts';
 import { mappedRoadJunctions } from '../lib/road-context.ts';
 
 test('large-building status uses the strict area and inclusive height thresholds', () => {
@@ -14,12 +16,28 @@ test('large-building status uses the strict area and inclusive height thresholds
   ]) {
     assert.equal(classifyBlock(height, gfa).large, large, `${height} m, ${gfa} m²`);
   }
-  assert.equal(classifyBlock(15, 1_200).specialByHeight, false);
-  assert.equal(classifyBlock(15.001, 1_200).specialByHeight, true);
   assert.equal(classifyBlock(22.999, 9_999.99).highRise, false);
   assert.equal(classifyBlock(23, 9_999.99).highRise, true);
   assert.equal(classifyBlock(22.95, 9_999.99).extraLarge, false);
   assert.equal(classifyBlock(22.95, 10_000).extraLarge, true);
+});
+
+test('special-building height is measured from the road to the highest point', () => {
+  assert.deepEqual(classifyBlock(14.999, 1_000.01, 15.001), {
+    large: false, extraLarge: false, highRise: false, specialByHeight: true,
+  });
+  assert.equal(classifyBlock(14.999, 1_000.01, 15).specialByHeight, false);
+  assert.equal(classifyBlock(14.999, 1_000.01, 14.999).specialByHeight, false);
+  assert.equal(classifyBlock(14.999, 1_000.01).specialByHeight, null);
+  assert.deepEqual([14.999, 15, 15.001].map((height) => allAroundClearance(height, false)), [1, 1, 2]);
+  assert.equal(allAroundClearance(15, true), 0);
+  assert.equal(allAroundClearance(15.001, true), 2);
+  assert.deepEqual(classifyBlock(22.95, 5_999.76, 23.15), {
+    large: true, extraLarge: false, highRise: false, specialByHeight: true,
+  });
+  assert.deepEqual(classifyBlock(23, 1_000, 23.15), {
+    large: false, extraLarge: false, highRise: true, specialByHeight: true,
+  });
 });
 
 test('the filed 19,012.56 m² is summed for FAR and classified separately by block', () => {
@@ -30,8 +48,11 @@ test('the filed 19,012.56 m² is summed for FAR and classified separately by blo
   assert.deepEqual(scheme.blocks.map(({ grossArea, storeys, roofHeight }) => [grossArea, storeys, roofHeight]),
     [[9_125.88, 8, 22.95], [9_886.68, 8, 22.95]]);
   for (const { classification } of scheme.blocks) {
-    assert.deepEqual(classification, { large: true, extraLarge: false, highRise: false, specialByHeight: true });
+    assert.deepEqual(classification, { large: true, extraLarge: false, highRise: false, specialByHeight: null });
   }
+  const withSurvey = classifyScheme([{ ...filedCondoBlocks[0], roadToHighestPoint: 23.15 }], 5_364);
+  assert.equal(withSurvey.blocks[0].classification.specialByHeight, true);
+  assert.equal(withSurvey.blocks[0].classification.highRise, false);
   const withAnAreaExclusion = classifyScheme([{ ...filedCondoBlocks[0], farArea: 8_000 }], 5_364);
   assert.equal(withAnAreaExclusion.far, 8_000 / 5_364);
   assert.equal(withAnAreaExclusion.blocks[0].grossArea, 9_125.88);
@@ -50,6 +71,62 @@ test('spacing for two facing façades uses the height of each block', () => {
   assert.equal(openingFacadeSpacing(9, 22.95), 5);
   assert.equal(openingFacadeSpacing(22.95, 22.95), 6);
   assert.equal(openingFacadeSpacing(23, 9), null);
+});
+
+const courtPlot = ringRegion(rectangle(0, 0, 80, 80));
+const courtStreet = [[0, 0], [80, 0]];
+
+test('§52(6) counts only the usable side length connected to the front court', () => {
+  const plate = rectangle(20, 21, 30, 51);
+  const lane = rectangle(15, 0, 21, 10);
+  const endOfSide = rectangle(8, 29, 13, 31.4);
+  const blockedRight = rectangle(30, 21, 35, 23.4);
+  const bays = [endOfSide, blockedRight].map(bounds);
+  const expected = { kind: 'court', depth: 12, length: 18, minimum: 80 / 6 };
+  assert.deepEqual(condoFrontage(plate, courtPlot, lane, bays, courtStreet), expected);
+
+  const reflect = (ring) => ring.map(([x, y]) => [80 - x, y]);
+  assert.deepEqual(condoFrontage(reflect(plate), courtPlot, reflect(lane),
+    [endOfSide, blockedRight].map((bay) => bounds(reflect(bay))), courtStreet), expected);
+
+  assert.equal(condoFrontage(plate, courtPlot, lane, [...bays, bounds(rectangle(8, 21, 13, 23.4))], courtStreet), null,
+    'Space beyond an obstruction along the side is disconnected');
+  assert.equal(condoFrontage(plate, courtPlot, lane, [...bays, bounds(rectangle(8, 18.6, 13, 21))], courtStreet), null,
+    'A bay across the corner interrupts the wrap around the façade');
+  const exactSideEnd = 21 + expected.minimum - 10;
+  assert.equal(condoFrontage(plate, courtPlot, lane, [bounds(rectangle(8, exactSideEnd, 13, 26)), ...bays], courtStreet)?.kind, 'court');
+  assert.equal(condoFrontage(plate, courtPlot, lane, [bounds(rectangle(8, exactSideEnd - 0.0005, 13, 26)), ...bays], courtStreet), null);
+});
+
+test('§52(6) requires an open 6 m connection and accepts full-width boundary contact', () => {
+  const plate = rectangle(12, 21, 24, 45);
+  const fits = (lane, bays = []) => condoFrontage(plate, courtPlot, lane, bays.map(bounds), courtStreet);
+  const exact = rectangle(13, 0, 19, 9);
+  const expected = { kind: 'court', depth: 12, length: 12, minimum: 12 };
+  assert.deepEqual(fits(exact), expected);
+  assert.deepEqual(fits(rectangle(13, 0, 19, 9.0005)), expected);
+  assert.equal(fits(rectangle(13, 0, 19, 8.9995)), null, 'A half-millimetre gap still disconnects the lane');
+  assert.equal(fits(rectangle(13, 0, 18.9995, 10)), null, 'A 5.9995 m lane is short of 6 m');
+  assert.equal(fits(rectangle(13, 0.0005, 19, 10)), null, 'The lane needs to reach the public frontage');
+  assert.equal(fits([[13, 0], [19, 0], [19, 3], [18.9995, 3], [18.9995, 4], [19, 4], [19, 9], [13, 9]]), null,
+    'The bounding box of a pinched lane is insufficient');
+  assert.equal(fits(exact, [rectangle(18.9995, 4, 23.9995, 6.4)]), null, 'A bay can narrow the connection before the court');
+  assert.deepEqual(fits(exact, [rectangle(24, 12, 29, 14.4)]), expected, 'A bay can share a court boundary');
+  assert.equal(fits(rectangle(13, 0, 19, 10), [rectangle(6, 21, 11, 23.4),
+    rectangle(23.99875, 12, 28.99875, 14.4), rectangle(23.99875, 14.4, 28.99875, 16.8)]), null,
+  'Two sub-tolerance individual bay intrusions leave insufficient clear façade length when no side connects');
+});
+
+test('§52(6) connects across clear frontage beside the plate and excludes parking intrusions from its length', () => {
+  const lane = rectangle(11.9995, 0, 17.9995, 10);
+  const plate = rectangle(12, 21, 26, 45);
+  const bays = [rectangle(25.999, 12, 30.999, 14.4), rectangle(25.999, 14.4, 30.999, 16.8)].map(bounds);
+  const court = condoFrontage(plate, courtPlot, lane, bays, courtStreet);
+  assert.equal(court?.kind, 'court');
+  assert.ok(Math.abs(court.length - 13.999) < 1e-9, 'Count the clear length of façade, excluding both the bays and the extension beyond the plate');
+  const blockedApproach = bounds(rectangle(6.9999, 6, 11.9999, 8.4));
+  assert.equal(condoFrontage(plate, courtPlot, lane, [...bays, blockedApproach], courtStreet), null,
+    'The sliver beside the plate still has to be clear to connect all 6 m of the aisle');
 });
 
 test('mapped junctions distinguish branching streets from bends and split centreline segments', () => {

@@ -1,0 +1,99 @@
+import { subtract } from './clipping';
+import { aisleWidth, frontageOpening, parkingAisle } from './fitting';
+import { bounds, rectangle, ringRegion } from './geometry';
+import type { Region, Ring } from './types';
+
+// Length comparisons allow for coordinate transform roundoff, below the clipping grid.
+const roundoff = 1e-7;
+const courtDepth = 12;
+type Box = ReturnType<typeof bounds>;
+
+export type CondoFrontage =
+  | { kind: 'street'; distance: number; facing: number; minimum: number }
+  | { kind: 'court'; depth: number; length: number; minimum: number };
+
+function overlap(firstStart: number, firstEnd: number, secondStart: number, secondEnd: number) {
+  return Math.min(firstEnd, secondEnd) - Math.max(firstStart, secondStart);
+}
+
+// Project the obstructions across the 12 m depth, keeping the clear span around the lane.
+function clearCourtSpan(plot: Region, bays: Box[], plate: Box, lane: Box): [number, number] | null {
+  const start = plate.bottom - courtDepth;
+  let left = Math.min(plate.left, lane.left);
+  let right = Math.max(plate.right, lane.right);
+  function trim(blockLeft: number, blockRight: number) {
+    if (blockRight <= lane.left + roundoff) left = Math.max(left, blockRight);
+    else if (blockLeft >= lane.right - roundoff) right = Math.min(right, blockLeft);
+    else return false;
+    return true;
+  }
+
+  for (const bay of bays) {
+    if (overlap(start, plate.bottom, bay.bottom, bay.top) > roundoff && !trim(bay.left, bay.right)) return null;
+  }
+  const strip = ringRegion(rectangle(left, start, right, plate.bottom));
+  for (const [outside] of subtract(strip, plot)) {
+    const obstruction = bounds(outside);
+    if (!trim(obstruction.left, obstruction.right)) return null;
+  }
+  return [left, right];
+}
+
+// The connected run stops at the first parcel edge or bay intrusion across the strip.
+function clearStripLength(plot: Region, bays: Box[], left: number, right: number, start: number, end: number) {
+  let stop = end;
+  for (const bay of bays) {
+    if (overlap(left, right, bay.left, bay.right) > roundoff && overlap(start, stop, bay.bottom, bay.top) > roundoff) {
+      stop = Math.max(start, bay.bottom);
+    }
+  }
+  if (stop - start <= roundoff) return 0;
+  const strip = ringRegion(rectangle(left, start, right, stop));
+  for (const [outside] of subtract(strip, plot)) stop = Math.min(stop, bounds(outside).bottom);
+  return Math.max(0, stop - start);
+}
+
+export function condoFrontage(
+  plate: Ring, plot: Region, accessLane: Ring, bays: Box[], street: Ring,
+): CondoFrontage | null {
+  const frontageStart = street[0][0];
+  const frontageEnd = street[street.length - 1][0];
+  const plateBounds = bounds(plate);
+  const { left, right, bottom, top } = plateBounds;
+  const width = right - left;
+  const perimeter = 2 * (width + top - bottom);
+  const facing = Math.max(0, overlap(left, right, frontageStart, frontageEnd));
+  if (bottom <= 20 && facing > perimeter / 8) {
+    return { kind: 'street', distance: bottom, facing, minimum: perimeter / 8 };
+  }
+
+  const lane = bounds(accessLane);
+  const courtStart = bottom - courtDepth;
+  const minimum = perimeter / 6;
+  if (lane.top < courtStart - roundoff || lane.left < frontageStart - roundoff || lane.right > frontageEnd + roundoff
+    || lane.right - lane.left < aisleWidth - roundoff) return null;
+
+  const span = clearCourtSpan(plot, bays, plateBounds, lane);
+  if (!span) return null;
+  const [courtLeft, courtRight] = span;
+  let length = overlap(courtLeft, courtRight, left, right);
+  if (length <= roundoff) return null;
+  if (length < minimum - roundoff) {
+    // A side strip counts only through a clear corner of the same depth as the front court.
+    function adjoiningLength(from: number, to: number) {
+      const clear = clearStripLength(plot, bays, from, to, courtStart, top);
+      return Math.max(0, clear - courtDepth);
+    }
+    if (courtLeft <= left + roundoff) length += adjoiningLength(left - courtDepth, left);
+    if (courtRight >= right - roundoff) length += adjoiningLength(right, right + courtDepth);
+    if (length < minimum - roundoff) return null;
+  }
+
+  const opening = frontageOpening(street, lane.left, lane.right);
+  if (opening.some(([, depth]) => lane.top <= depth + roundoff)) return null;
+  const requiredAisle = ringRegion(parkingAisle(opening, lane.top));
+  if (subtract(requiredAisle, ringRegion(accessLane)).length || subtract(requiredAisle, plot).length) return null;
+  if (bays.some((bay) => overlap(lane.left, lane.right, bay.left, bay.right) > roundoff
+    && overlap(lane.bottom, lane.top, bay.bottom, bay.top) > roundoff)) return null;
+  return { kind: 'court', depth: courtDepth, length, minimum };
+}
