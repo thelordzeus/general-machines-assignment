@@ -596,6 +596,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <a href={sources.planningLaw} target="_blank" rel="noreferrer">2013 Bangkok plan, §14 <ArrowUpRight /></a>
           <a href={sources.buildingLaw} target="_blank" rel="noreferrer">Bangkok building ordinance <ArrowUpRight /></a>
           <a href={sources.nationalLaw} target="_blank" rel="noreferrer">Ministerial Regulation 55 <ArrowUpRight /></a>
+          <a href={sources.filing} target="_blank" rel="noreferrer">Full ONEP filing <ArrowUpRight /></a>
         </div>
         <div id="study-scope" className="study-scope">
           <h3>Modeled residential study scope</h3>
