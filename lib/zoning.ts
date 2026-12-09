@@ -23,14 +23,18 @@ const dimensions = z.number().min(-maxCoordinate).max(maxCoordinate);
 
 export const scenarioSchema = z.object({
   parcel: z.array(z.tuple([dimensions, dimensions])).min(3).max(maxParcelCorners),
-  frontage: z.number().int().min(0),
+  frontage: z.number().int(),
   roadWidth: z.number().min(2).max(40),
   use: z.enum(['apartments', 'house']),
   storeys: z.number().int().min(1).max(4),
   floorHeight: z.number().min(2.6).max(4.5),
   scale: z.number().min(0.6).max(1.4),
-}).refine((data) => data.frontage < data.parcel.length && isSimpleParcel(data.parcel), {
+}).refine(({ parcel }) => isSimpleParcel(parcel), {
+  path: ['parcel'],
   message: 'Draw a plot with distinct corners, no crossing edges and at least 25 m².',
+}).refine(({ frontage, parcel }) => frontage >= 0 && frontage < parcel.length, {
+  path: ['frontage'],
+  message: 'Frontage index is out of range for this plot.',
 });
 
 function number(value: number, digits = 2) {
