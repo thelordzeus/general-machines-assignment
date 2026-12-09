@@ -126,29 +126,33 @@ export function* parkingLayouts(plot: Region, street: Ring, units: number): Gene
       if (!contains(plot, lane)) continue;
       const rows = [[left, x - bayDepth, leftStart], [right, x + aisleWidth, rightStart]];
       const bays: Ring[] = [];
+      const paving = [lane];
       for (const [count, start, bayStart] of rows) {
-        if (!count || !contains(plot, rectangle(start, bayStart, start + bayDepth, bayStart + count * bayWidth))) continue;
+        if (!count) continue;
+        const row = rectangle(start, bayStart, start + bayDepth, bayStart + count * bayWidth);
+        if (!contains(plot, row)) continue;
+        paving.push(row);
         for (let i = 0; i < count; i++) {
           const depth = bayStart + i * bayWidth;
           bays.push(rectangle(start, depth, start + bayDepth, depth + bayWidth));
         }
       }
-      if (bays.length === units) yield { lane, bays, paving: combine([lane, ...bays].map(ringRegion)) };
+      if (bays.length === units) yield { lane, bays, paving: combine(paving.map(ringRegion)) };
     }
   }
 }
 
 type Box = ReturnType<typeof bounds>;
 
-// A scanline histogram finds large interior boxes with bounded work even on
-// concave plots. The exact polygon check below certifies each proposed plate.
-function interiorBoxes(region: Region, minimum: number, cellInset: number): Box[] {
+// Sample each available region once. The same scanline rectangles can be
+// ranked at different margins and then checked against the exact polygon.
+function interiorBoxSearch(region: Region, minimum: number): (cellInset: number) => Box[] {
   const rings = region.flat();
-  if (!rings.length) return [];
+  if (!rings.length) return () => [];
   const { left, right, bottom, top } = bounds(rings.flat());
   const width = right - left;
   const depth = top - bottom;
-  if (width < 2.7 || depth < 2.7 || width * depth < minimum) return [];
+  if (width < 2.7 || depth < 2.7 || width * depth < minimum) return () => [];
   // Exact component bounds preserve narrow and small plates that the sampled
   // boxes below can lose to their grid margin. Every plate is still checked
   // against the actual available polygon before it can be offered.
@@ -162,7 +166,7 @@ function interiorBoxes(region: Region, minimum: number, cellInset: number): Box[
   const dy = depth / rows;
   const sides = rings.flatMap(edges);
   const histogram = new Array<number>(columns).fill(0);
-  const candidates: { box: Box; area: number }[] = [];
+  const samples: { start: number; end: number; bottom: number; top: number }[] = [];
 
   for (let row = 0; row < rows; row++) {
     const y = bottom + (row + 0.5) * dy;
@@ -185,19 +189,33 @@ function interiorBoxes(region: Region, minimum: number, cellInset: number): Box[
       while (stack.length && stack.at(-1)!.height > height) {
         const bar = stack.pop()!;
         start = bar.start;
-        const box = {
-          left: left + (start + cellInset) * dx, right: left + (column - cellInset) * dx,
-          bottom: bottom + (row + 1 - bar.height + cellInset) * dy, top: bottom + (row + 1 - cellInset) * dy,
-        };
-        const area = (box.right - box.left) * (box.top - box.bottom);
-        if (area >= minimum && box.right - box.left >= 2.7 && box.top - box.bottom >= 2.7) candidates.push({ box, area });
+        const sampledWidth = (column - start) * dx;
+        const sampledDepth = bar.height * dy;
+        if (sampledWidth >= 2.7 - depthTolerance && sampledDepth >= 2.7 - depthTolerance
+          && sampledWidth * sampledDepth >= minimum - depthTolerance) {
+          samples.push({ start, end: column, bottom: row + 1 - bar.height, top: row + 1 });
+        }
       }
       if (height > (stack.at(-1)?.height ?? 0)) stack.push({ start, height });
     }
   }
 
-  candidates.sort((a, b) => b.area - a.area);
-  return [...componentBoxes, ...candidates.slice(0, 90).map(({ box }) => box)];
+  return (cellInset) => {
+    const candidates: { box: Box; area: number }[] = [];
+    for (const sample of samples) {
+      const box = {
+        left: left + (sample.start + cellInset) * dx,
+        right: left + (sample.end - cellInset) * dx,
+        bottom: bottom + (sample.bottom + cellInset) * dy,
+        top: bottom + (sample.top - cellInset) * dy,
+      };
+      const w = box.right - box.left;
+      const d = box.top - box.bottom;
+      if (w >= 2.7 && d >= 2.7 && w * d >= minimum) candidates.push({ box, area: w * d });
+    }
+    candidates.sort((a, b) => b.area - a.area);
+    return [...componentBoxes, ...candidates.slice(0, 90).map(({ box }) => box)];
+  };
 }
 
 function shapedPlate(box: Box, id: Concept['id'], target: number, minimum: number): Ring {
@@ -242,11 +260,12 @@ export function fitPlates(available: Region, minimum: number, maximum: number, s
   // light inset can fit where a taper crosses the edges of those cells.
   const cellInsets = [0.4, 0, 0.08];
   const boxesByInset: Box[][] = [];
+  const boxes = interiorBoxSearch(available, minimum);
   return designs.flatMap((design) => {
     const target = Math.min(maximum, Math.max(minimum + 0.02, Math.abs(signedArea(design.footprint)) * scale ** 2));
     for (const [index, inset] of cellInsets.entries()) {
-      const boxes = boxesByInset[index] ??= interiorBoxes(available, minimum, inset);
-      const footprint = bestPlate(available, boxes, design.id, minimum, target);
+      const candidates = boxesByInset[index] ??= boxes(inset);
+      const footprint = bestPlate(available, candidates, design.id, minimum, target);
       if (footprint) return [{ design, footprint }];
     }
     return [];
@@ -257,8 +276,9 @@ export function fitCondoPlate(available: Region, minimum: number, maximum: numbe
   if (maximum < minimum) return null;
   let best: Ring | null = null;
   let bestArea = minimum - 0.001;
+  const boxes = interiorBoxSearch(available, minimum);
   for (const inset of [0.4, 0, 0.08]) {
-    for (const box of interiorBoxes(available, minimum, inset)) {
+    for (const box of boxes(inset)) {
       // Try the road-facing end first. The second position leaves depth for
       // an on-site front court when the direct street-facing test does not fit.
       for (const bottom of new Set([box.bottom, Math.max(box.bottom, 12)])) {

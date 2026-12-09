@@ -25,6 +25,13 @@ const shiftedDeed = [[28.065, 0], [111.935, 0], [109.95, -20.24616036], [108.96,
 const filedDeed = [[-41.935, 0], [41.935, 0], [39.95, -20.246160363926865], [38.96, -33.72666954753497],
   [37.8, -48.06050410523733], [36.62, -63.999403057069365], [27.5, -64.58860391061063], [10.8, -65.3708188368637],
   [-5.9, -65.09653568090484], [-10.4, -64.47685892114592], [-45.9, -63.84702352598111]];
+const mirroredCondoLots = [
+  [[5, 0], [-5, 0], [-5, -12], [-17, -12], [-17, -57], [36, -57], [36, -12], [5, -12]],
+  [[-5, 0], [5, 0], [5, -28], [20, -28], [20, -83], [-45, -83], [-45, -28], [-5, -28]],
+  [[8, 0], [-8, 0], [-8, -24], [-29, -24], [-29, -78], [18, -78], [18, -24], [8, -24]],
+  [[8, 0], [-8, 0], [-8, -22], [-43, -22], [-43, -81], [16, -81], [16, -22], [8, -22]],
+  [[-8, 0], [8, 0], [8, -28], [20, -28], [20, -83], [-45, -83], [-45, -28], [-8, -28]],
+];
 const notch = [[-42, 6], [42, 6], [42, 1], [25, 1], [25, -1], [42, -1], [42, -64], [-42, -64]];
 const brokenDrive = [[-42, 0], [42, 0], [42, -2], [25, -2], [25, -4], [42, -4], [42, -64], [-42, -64]];
 const narrowNeck = [[-10, 0], [10, 0], [10, -2], [2, -2], [2, -8], [20, -8], [20, -45], [-20, -45], [-20, -8], [-2, -8], [-2, -2], [-10, -2]];
@@ -170,6 +177,35 @@ function verifyTallerCondo(result, input) {
     assert.equal(condo.checks.find((item) => item.id === id)?.status, 'review');
   }
   assert.ok(condo.checks.some(({ id, value }) => id === 'building-class' && value.startsWith('Large building')));
+  return condo;
+}
+
+function verifyFlagLotFrontage(result, input) {
+  const condo = verifyTallerCondo(result, input);
+  // These mirrored fixtures share a horizontal road and extend toward negative y.
+  const xs = condo.footprint.map(([x]) => x);
+  const depths = condo.footprint.map(([, y]) => -y);
+  const left = Math.min(...xs);
+  const right = Math.max(...xs);
+  const front = Math.min(...depths);
+  const width = right - left;
+  const perimeter = 2 * (width + Math.max(...depths) - front);
+  const frontageCheck = condo.checks.find(({ id }) => id === 'front-court');
+  assert.equal(frontageCheck.status, 'pass');
+  if (frontageCheck.label === 'Street-facing façade') {
+    const ends = input.parcel.slice(0, 2).map(([x]) => x);
+    const facing = Math.min(right, Math.max(...ends)) - Math.max(left, Math.min(...ends));
+    assert.ok(front <= 20 + tolerance && facing > perimeter / 8 - tolerance);
+  } else {
+    assert.equal(frontageCheck.label, 'Connected front court');
+    const court = [[[[left, -front], [right, -front], [right, 12 - front], [left, 12 - front]]]];
+    assert.ok(width + tolerance >= perimeter / 6);
+    assert.ok(difference(court, [[input.parcel]]) < tolerance);
+    assert.ok(condo.parking.every((bay) => overlap(court, [[bay]]) < tolerance));
+    const laneX = condo.accessLane.map(([x]) => x);
+    const connection = Math.min(right, Math.max(...laneX)) - Math.max(left, Math.min(...laneX));
+    assert.ok(connection >= 6 - tolerance && Math.min(...condo.accessLane.map(([, y]) => y)) < 12 - front);
+  }
   return condo;
 }
 
@@ -656,6 +692,34 @@ await scenario('Taller Condo refits a redrawn L without moving the original site
     assert.equal(result.tallerCondo.mode, 'scenario');
     assert.notDeepEqual(condo.footprint, filedRules.tallerCondo.concepts[0].footprint);
     assert.equal(result.concepts.length, 2);
+  });
+
+for (const [index, parcel] of mirroredCondoLots.entries()) {
+  const restored = await scenario(`Taller Condo finds the previously missed layout on flag lot ${index + 1}`, parcel, {}, verifyFlagLotFrontage);
+  const mirrored = parcel.map(([x, y]) => [-x, y]);
+  await scenario(`Taller Condo retains the height, size and parking on mirrored flag lot ${index + 1}`, mirrored, {}, (result, input) => {
+    const condo = verifyFlagLotFrontage(result, input);
+    const expected = restored.tallerCondo.concepts[0];
+    assert.equal(condo.storeys, expected.storeys);
+    assert.equal(condo.parking.length, expected.parking.length);
+    closeTo(condo.floorArea, expected.floorArea, 'Mirroring preserves gross floor area');
+  });
+}
+
+await scenario('A driveway 5 m from a mapped junction needs survey review',
+  filedDeed.map(([x, y]) => [x + 40, y]), {}, (result, input) => {
+    verifyFits(result, input);
+    const condo = verifyTallerCondo(result, input);
+    const junction = condo.checks.find(({ id }) => id === 'junction-clearance');
+    assert.equal(junction.status, 'review');
+    assert.match(junction.requirement, /at least 20 m.*start of the curb curve or corner/);
+    assert.ok(junction.sources.some(({ label, href }) => label.includes('§89') && href.endsWith('#page=29')));
+    assert.equal(condo.checks.find(({ id }) => id === 'access').status, 'pass');
+    const opening = condo.accessLane.slice(0, -2);
+    const entranceX = (opening[0][0] + opening.at(-1)[0]) / 2;
+    const mappedDistance = Math.hypot(entranceX - 59.042, 3.55);
+    assert.ok(mappedDistance > 4.8 && mappedDistance < 5.2);
+    assert.match(junction.value, /^About 5 m to the nearest mapped junction$/);
   });
 
 await scenario('Filed four-storey example keeps GFA cap as roof rises', filedDeed, { storeys: 4 }, (result, input) => {

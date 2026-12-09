@@ -69,10 +69,17 @@ export function areaOf(region: Region) {
 }
 
 export function bounds(points: Ring) {
-  return {
-    left: Math.min(...points.map(([x]) => x)), right: Math.max(...points.map(([x]) => x)),
-    bottom: Math.min(...points.map(([, y]) => y)), top: Math.max(...points.map(([, y]) => y)),
-  };
+  let left = Infinity;
+  let right = -Infinity;
+  let bottom = Infinity;
+  let top = -Infinity;
+  for (const [x, y] of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    bottom = Math.min(bottom, y);
+    top = Math.max(top, y);
+  }
+  return { left, right, bottom, top };
 }
 
 export function rectangle(left: number, bottom: number, right: number, top: number): Ring {

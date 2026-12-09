@@ -14,6 +14,7 @@ import {
   minus, multiply, plus, rectangle, ringRegion, segmentClearance, setbackBuffer, signedArea,
 } from './geometry';
 import { isFiledParcel, site, sources } from './site';
+import { mappedRoadJunctions } from './road-context';
 import type {
   Check, Concept, ConceptExplanation, ElevatedPoint, EnvelopeExplanation, Evaluation, FootprintRuleId, HeightPlane,
   MassingAllowance, OpenSpaceTest, Point, Region, Ring, RuleReading, RuleResult, RuleResults, Scenario, SiteContext,
@@ -21,6 +22,8 @@ import type {
 } from './types';
 
 const context = contextJSON as SiteContext;
+const roadJunctions = mappedRoadJunctions(context.roadLines);
+const junctionClearance = 20;
 const epsilon = 0.001;
 const minimumLotOpenRatio = 0.3;
 const farRatio = 5;
@@ -472,6 +475,12 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       const lane = bounds(localLane);
       const width = lane.right - lane.left;
       const opening = frontageOpening(localStreet, lane.left, lane.right);
+      const middle = (lane.left + lane.right) / 2;
+      const driveway = toWorld(frontageOpening(localStreet, middle, middle)[0]);
+      const mappedDistance = siteReview.mapCoverage === 'complete'
+        ? Math.min(...roadJunctions.map((junction) => length(minus(junction, driveway)))) : Infinity;
+      const junctionValue = Number.isFinite(mappedDistance)
+        ? `About ${number(mappedDistance, 1)} m to the nearest mapped junction` : 'Junction location unverified';
       const requiredAisle = parkingAisle(opening, lane.top);
       const continuous = lane.left >= -epsilon && lane.right <= frontageLength + epsilon
         && contains(ringRegion(localLane), requiredAisle)
@@ -490,6 +499,14 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
             `${parkingCount} bays, ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw),
         check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (parkingCount < 15 || roadWidth >= 6),
           `${metres(width)} aisle, ${metres(roadWidth)} road`, 'Continuous 6 m lane from frontage to each bay. At 15+ bays, frontage width must also be at least 6 m; the public-road continuation is checked separately.', sources.accessLaw),
+        {
+          ...review('junction-clearance', 'Driveway junction clearance', junctionValue,
+            `Keep the driveway centreline outside the public junction and at least ${junctionClearance} m from the start of the curb curve or corner. The BMA centreline distance is approximate. Survey the actual curb point and confirm clearance.`, sources.accessLaw),
+          sources: [
+            { label: 'Bangkok ordinance §89', href: sources.accessLaw },
+            { label: 'BMA mapped road centrelines', href: sources.basemap },
+          ],
+        },
       );
       if (parkingCount >= 15) {
         checks.push({
@@ -638,7 +655,6 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       const parkingPlate = bays * largeBuildingParkingAreaPerBay / storeys;
       const largestWithBays = Math.min(maximumPlate, parkingPlate);
       if (best && largestWithBays <= best.plateArea + 0.03) break;
-      let layoutsChecked = 0;
       for (const layout of parkingLayouts(localPlot, localStreet, bays)) {
         if (!layout.lane) continue;
         foundAisle = true;
@@ -653,7 +669,9 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
           const access = frontageFor(plate);
           if (access) best = { footprint: plate, layout, access, plateArea: Math.abs(signedArea(plate)) };
         }
-        if (++layoutsChecked === 8 || (best && best.plateArea >= largestWithBays - 0.05)) break;
+        // A later offset or stall split can be the first usable frontage.
+        // Stop at the area bound after allowing for the fitting margin.
+        if (best && best.plateArea >= largestWithBays - 0.05) break;
       }
     }
 

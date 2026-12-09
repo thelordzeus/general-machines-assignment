@@ -585,3 +585,60 @@ for (const mobile of [false, true]) {
     });
   });
 }
+
+async function drawReviewPlot(page, parcel, zoomOut = 0) {
+  await page.getByRole('button', { name: 'Draw plot', exact: true }).click();
+  for (let step = 0; step < zoomOut; step++) {
+    await page.getByRole('button', { name: 'Zoom out', exact: true }).click();
+  }
+  const screenRing = await page.locator('.plan-svg').evaluate((map, outline) => outline.map(([x, y]) => {
+    const point = new DOMPoint(x, -y).matrixTransform(map.getScreenCTM());
+    return [point.x, point.y];
+  }), parcel);
+  for (const [x, y] of screenRing) {
+    expect(await page.evaluate(([px, py]) => Boolean(document.elementFromPoint(px, py)?.closest('.plan-svg')), [x, y])).toBe(true);
+    await page.mouse.click(x, y);
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(isEvaluation),
+    page.getByRole('button', { name: 'Finish outline', exact: true }).click(),
+  ]);
+  expect(response.status()).toBe(200);
+  return response.json();
+}
+
+test('Taller Condo fits the reported drawn lot in either orientation', async ({ page }) => {
+  const parcel = [[-5, 0], [5, 0], [5, -12], [17, -12], [17, -57], [-36, -57], [-36, -12], [-5, -12]];
+  for (const orientation of [parcel, parcel.map(([x, y]) => [-x, y])]) {
+    await page.goto('/');
+    const result = await drawReviewPlot(page, orientation);
+    expect(result.tallerCondo.status).toBe('ready');
+    const [condo] = result.tallerCondo.concepts;
+    expect(condo.storeys).toBe(7);
+    expect(condo.floorArea).toBeCloseTo(1_319.79, 2);
+    expect(condo.parking).toHaveLength(11);
+    await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+    const card = page.locator('[data-concept="taller-condo"]');
+    await card.getByRole('button', { name: 'Show in view', exact: true }).click();
+    await expect(page.locator('.scene-label')).toHaveText('Taller Condo');
+    await expect(card.locator('.concept-metrics')).toContainText('1,319.79 m²');
+  }
+});
+
+test('the shifted Taller Condo driveway shows a separate junction review', async ({ page }) => {
+  await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+  const corners = page.locator('.plan-handle');
+  await expect(corners).toHaveCount(11);
+  const parcel = await corners.evaluateAll((nodes) => nodes.map((node) =>
+    [Number(node.getAttribute('cx')) + 40, -Number(node.getAttribute('cy'))]));
+  const result = await drawReviewPlot(page, parcel, 2);
+  expect(result.tallerCondo.status).toBe('ready');
+  await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  const card = page.locator('[data-concept="taller-condo"]');
+  await card.getByRole('button', { name: 'Show in view', exact: true }).click();
+  const junction = card.locator('.check-item.review').filter({ hasText: 'Driveway junction clearance' });
+  await expect(junction).toBeVisible();
+  await expect(junction).toContainText(/About (?:4\.\d|5(?:\.\d)?) m to the nearest mapped junction/);
+  await expect(junction.getByRole('link', { name: 'Bangkok ordinance §89' })).toHaveAttribute('href', /#page=29$/);
+  await expect(card.locator('.check-item.pass').filter({ hasText: 'Driveway and aisle width' })).toBeVisible();
+});

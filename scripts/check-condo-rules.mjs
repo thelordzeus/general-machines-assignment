@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { classifyBlock, classifyScheme, filedCondoBlocks, openingFacadeSpacing, parkingBayMinimum } from '../lib/condo-rules.ts';
+import { mappedRoadJunctions } from '../lib/road-context.ts';
 
 test('large-building status uses the strict area and inclusive height thresholds', () => {
   for (const [height, gfa, large] of [
@@ -49,4 +50,13 @@ test('spacing for two facing façades uses the height of each block', () => {
   assert.equal(openingFacadeSpacing(9, 22.95), 5);
   assert.equal(openingFacadeSpacing(22.95, 22.95), 6);
   assert.equal(openingFacadeSpacing(23, 9), null);
+});
+
+test('mapped junctions distinguish branching streets from bends and split centreline segments', () => {
+  const west = [[-15, 0], [0, 0]];
+  const east = [[0, 0], [7, 0], [12, 4]];
+  const south = [[0, -10], [0, 0]];
+  assert.deepEqual(mappedRoadJunctions([west, east, [...east].reverse()]), []);
+  assert.deepEqual(mappedRoadJunctions([west, east, south, [[30, 30], [31, 30]]]), [[0, 0]]);
+  assert.deepEqual(mappedRoadJunctions([south]), []);
 });
