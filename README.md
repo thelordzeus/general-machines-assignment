@@ -19,7 +19,7 @@ Use **Inputs** to edit the use, frontage and road width for the shared study sit
 
 Send a JSON object to `POST /api/evaluate` with `parcel` (ordered `[x, y]` corners in local metres), `frontage` (zero-based edge index), `roadWidth` (public right-of-way in metres), `use` (`"apartments"` or `"house"`), `storeys`, `floorHeight` (metres per storey) and `scale` (footprint multiplier). All seven fields are required. Malformed JSON returns HTTP 400. A body that fails scenario validation returns HTTP 422 with an `error` message.
 
-The response carries the compact study at the top level and the condo study under `tallerCondo`. Each study has its own `status`, `concepts`, site review, `maxFloorArea` (the base FAR budget where Yo.7-10 applies) and `profileFloorArea` (the model's cap when applicable). In-zone house requests return `outside-profile` for `tallerCondo`. A fitted condo's `units: 0` represents a pending unit schedule. `fullAllowance` retains `status: "unresolved"` and null `floorArea` and `height`.
+The response carries the compact study at the top level and the condo study under `tallerCondo`. Each study has its own `status`, `concepts`, site review, `maxFloorArea` (the base FAR budget where Yo.7-10 applies) and `profileFloorArea` (the model's cap when applicable). In-zone house requests return `outside-profile` for `tallerCondo`. Compact concepts return a numeric `units` count, and a fitted Taller Condo returns `units: null` while its unit schedule is pending. `fullAllowance` retains `status: "unresolved"` and null `floorArea` and `height`.
 
 ## Build and host
 
