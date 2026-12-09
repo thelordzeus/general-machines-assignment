@@ -259,6 +259,9 @@ svg { flex-shrink: 0; }
 .section-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 15px; margin-bottom: 13px; }
 .section-heading h2 { font-size: 25px; letter-spacing: -.052em; font-weight: 620; }
 .section-heading p { font-size: 13px; margin-top: 3px; color: var(--muted); }
+.concept-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 9px; }
+.concept-picker button { flex-direction: column; justify-content: center; gap: 2px; min-height: 38px; text-align: center; }
+.concept-unavailable { font-size: 10px; font-weight: 500; }
 .concept-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .concept-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 16px 17px 12px; min-width: 0; }
 .current-concept { border-color: #98baa6; }
@@ -269,9 +272,10 @@ svg { flex-shrink: 0; }
 .button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; border: 1px solid var(--border); background: #fff; border-radius: 6px; padding: 6px 8px; font-size: 11px; font-weight: 620; }
 .button svg { width: 13px; height: 13px; }
 .button:hover, .button.chosen { color: #2f6548; background: var(--soft-accent); border-color: #d8e7d9; }
-.concept-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #e5ebe3; border-radius: 8px; background: #f7f9f5; margin: 12px 0 11px; }
+.concept-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid #e5ebe3; border-radius: 8px; background: #f7f9f5; margin: 12px 0 11px; }
 .concept-metrics > div { padding: 8px 10px; }
-.concept-metrics > div + div { border-left: 1px solid #e5ebe3; }
+.concept-metrics > div:nth-child(even) { border-left: 1px solid #e5ebe3; }
+.concept-metrics > div:nth-child(n+3) { border-top: 1px solid #e5ebe3; }
 .concept-metrics dd { font-size: 19px; font-weight: 630; letter-spacing: -.035em; font-variant-numeric: tabular-nums; margin-top: 2px; }
 .concept-metrics dd span { font-size: 11px; font-weight: 490; color: var(--muted); }
 .checklist-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }

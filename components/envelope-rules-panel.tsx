@@ -1,7 +1,7 @@
 import { ArrowUpRight, Layers3 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { envelopeRuleIds, envelopeRules, ruleStatusLabel } from '@/lib/envelope-rules';
-import type { Concept, EnvelopeRuleId, Evaluation, OpenSpaceTest, RuleBasis } from '@/lib/types';
+import type { Concept, EnvelopeRuleId, OpenSpaceTest, RuleBasis, StudyEvaluation } from '@/lib/types';
 
 const areaNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const detailNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -19,7 +19,7 @@ export function OpenSpaceBreakdown({ tests }: { tests: OpenSpaceTest[] }) {
 }
 
 export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pending, failureFeedback, drawing, onSelect, onBasis }: {
-  evaluation: Evaluation | null;
+  evaluation: StudyEvaluation | null;
   concept: Concept | null;
   selected: EnvelopeRuleId | null;
   basis: RuleBasis;
@@ -47,7 +47,7 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
     {shape && rules ? <div className="rule-panel-body">
       {concept && allowance ? <div className="rule-lead">
         <p>Governing the example footprint</p>
-        <strong>{concept.explanation.governs.map((id) => envelopeRules[id].name).join(' + ')}</strong>
+        <strong>{allowance.limitingRule}</strong>
         <span>{detailNumber.format(allowance.footprintArea)} m² per floor, {detailNumber.format(allowance.floorArea)} m² GFA</span>
         <span>{shape.storeys} {shape.storeys === 1 ? 'storey' : 'storeys'}, {distanceNumber.format(shape.selectedHeight)} m roof</span>
       </div> : <div className="rule-lead no-rule-fit">

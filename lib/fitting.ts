@@ -36,6 +36,11 @@ export interface ParkingLayout {
 
 export const noParking: ParkingLayout = { lane: null, bays: [], paving: [] };
 
+export function surfaceBayUpperBound(plot: Region) {
+  const { top } = bounds(plot.flat(2));
+  return 2 * Math.max(0, Math.floor((top - initialBayDepth - aisleEndClearance + depthTolerance) / bayWidth));
+}
+
 // The filed arrangement remains the starting option when all its geometry fits.
 export function filedParking(design: Design, units: number): ParkingLayout {
   const lane = rectangle(27, -50, 33, 0);
@@ -246,4 +251,32 @@ export function fitPlates(available: Region, minimum: number, maximum: number, s
     }
     return [];
   });
+}
+
+export function fitCondoPlate(available: Region, minimum: number, maximum: number, accepts: (plate: Ring) => boolean) {
+  if (maximum < minimum) return null;
+  let best: Ring | null = null;
+  let bestArea = minimum - 0.001;
+  for (const inset of [0.4, 0, 0.08]) {
+    for (const box of interiorBoxes(available, minimum, inset)) {
+      // Try the road-facing end first. The second position leaves depth for
+      // an on-site front court when the direct street-facing test does not fit.
+      for (const bottom of new Set([box.bottom, Math.max(box.bottom, 12)])) {
+        const depth = box.top - bottom;
+        if (depth < 2.7) continue;
+        const width = box.right - box.left;
+        const plateArea = Math.min(maximum, width * depth);
+        if (plateArea < minimum || plateArea <= bestArea) continue;
+        const h = Math.min(depth, Math.max(plateArea / width, Math.sqrt(plateArea / 1.15)));
+        const w = plateArea / h;
+        const x = box.left + (width - w) / 2;
+        const plate = rectangle(x, bottom, x + w, bottom + h);
+        if (!accepts(plate) || !contains(available, plate)) continue;
+        best = plate;
+        bestArea = plateArea;
+        if (plateArea >= maximum - 0.01) return best;
+      }
+    }
+  }
+  return best;
 }

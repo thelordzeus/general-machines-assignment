@@ -144,6 +144,35 @@ function verifyFits(result, input, expectedDesigns = ['courtyard', 'garden']) {
   assert.ok(Math.abs(result.buildableArea - regionArea(result.envelope.flatMap(({ region }) => region))) < tolerance);
 }
 
+function verifyTallerCondo(result, input) {
+  const taller = result.tallerCondo;
+  assert.equal(taller.status, 'ready');
+  assert.deepEqual(taller.concepts.map(({ id }) => id), ['taller-condo']);
+  const [condo] = taller.concepts;
+  const plot = [[input.parcel]];
+  const footprint = [[condo.footprint]];
+  closeTo(condo.floorArea, regionArea(footprint) * condo.storeys, 'Taller Condo floors reconcile to gross area');
+  closeTo(condo.far, condo.floorArea / taller.area, 'Taller Condo scheme FAR');
+  assert.ok(difference(footprint, taller.setbackRegion) < tolerance);
+  assert.ok(difference(footprint, plot) < tolerance && overlap(footprint, condo.paving) < tolerance);
+  assert.ok(difference([[condo.accessLane]], plot) < tolerance);
+  assert.ok(condo.parking.length >= Math.ceil(condo.floorArea / 120));
+  assert.ok(condo.parking.every((bay) => difference([[bay]], plot) < tolerance && Math.abs(ringArea(bay) - 12) < tolerance));
+  assert.ok(condo.openArea >= Math.max(taller.area * 0.3, condo.floorArea * 0.06, condo.footprintArea * 0.3) - tolerance);
+  assert.ok(condo.plantedArea >= condo.openArea * 0.5 - tolerance);
+  for (const [x, y] of condo.footprint) {
+    const [nearX, nearY] = taller.road.near[0];
+    const [nx, ny] = taller.road.inward;
+    assert.ok(condo.height <= 2 * (input.roadWidth + (x - nearX) * nx + (y - nearY) * ny) + tolerance);
+  }
+  assert.ok(condo.checks.every(({ status }) => status !== 'fail'));
+  for (const id of ['fire-egress', 'fire-systems', 'parking-design', 'survey', 'environmental-review']) {
+    assert.equal(condo.checks.find((item) => item.id === id)?.status, 'review');
+  }
+  assert.ok(condo.checks.some(({ id, value }) => id === 'building-class' && value.startsWith('Large building')));
+  return condo;
+}
+
 function verifyNoConcept(result, buildableArea) {
   assert.equal(result.status, 'no-fit');
   assert.deepEqual(result.concepts, []);
@@ -414,6 +443,10 @@ await scenario('Flag lot retains setback and height limits with no parking fit',
     assert.equal(result.explanation.rules.far.status, 'unavailable');
     assert.equal(result.explanation.rules.far.example.used, null);
     assert.match(result.message, /continuous 6 m parking aisle/);
+    assert.equal(result.tallerCondo.status, 'no-fit');
+    assert.deepEqual(result.tallerCondo.concepts, []);
+    assert.ok(result.tallerCondo.explanation.geometricArea > 0);
+    assert.match(result.tallerCondo.message, /6 m drive aisle/);
   });
 
 function verifyOutside(result) {
@@ -424,6 +457,8 @@ function verifyOutside(result) {
   assert.deepEqual(result.concepts, []);
   assert.deepEqual(result.envelope, []);
   assert.equal(result.explanation, null);
+  assert.equal(result.tallerCondo.status, 'outside-zone');
+  assert.deepEqual(result.tallerCondo.envelope, []);
 }
 
 await scenario('Wholly outside Yo.7-10', [[300, 300], [340, 300], [340, 260], [300, 260]], {}, verifyOutside);
@@ -546,6 +581,13 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
   closeTo(result.openSpaceCoverageLimit, 3_754.8, 'Open-space footprint cap');
   closeTo(result.concepts[0].allowance.footprintArea, 666.64, 'Default example floor plate');
   closeTo(result.concepts[0].allowance.floorArea, 1_999.92, 'Default example gross floor area');
+  assert.deepEqual(result.concepts.map(({ floorArea, storeys }) => [floorArea, storeys]), [[1_860, 3], [1_665, 3]]);
+  const condo = verifyTallerCondo(result, input);
+  assert.equal(condo.storeys, 8);
+  assert.equal(condo.height, 22.95);
+  assert.ok(condo.floorArea > 2_000);
+  assert.equal(condo.checks.find(({ id }) => id === 'fire-alarm').status, 'review');
+  assert.equal(condo.checks.find(({ id }) => id === 'road-continuation').status, 'pass');
   for (const concept of result.concepts) {
     const explanation = concept.explanation;
     const rules = explanation.rules;
@@ -595,7 +637,26 @@ await scenario('Filed 8 m scenario moves both the clearance line and height-plan
   for (const { checks } of result.concepts) {
     assert.equal(checks.find(({ id }) => id === 'survey').value, 'Plan-derived parcel, scenario 8 m road');
   }
+  const condo = verifyTallerCondo(result, input);
+  assert.equal(result.tallerCondo.frontSetback, 2);
+  assert.equal(condo.checks.find(({ id }) => id === 'road-continuation').status, 'review');
+  assert.notDeepEqual(result.tallerCondo.road.far, filedRules.tallerCondo.road.far);
 });
+
+await scenario('Taller Condo below 6 m fits only a layout with fewer than 15 bays', filedDeed, { roadWidth: 5.9 }, (result, input) => {
+  const condo = verifyTallerCondo(result, input);
+  assert.ok(condo.floorArea > 1_000 && condo.floorArea <= 14 * 120);
+  assert.ok(condo.parking.length < 15);
+  assert.equal(condo.checks.some(({ id }) => id === 'road-continuation'), false);
+});
+
+await scenario('Taller Condo refits a redrawn L without moving the original site data',
+  [[20, 0], [65, 0], [65, -55], [39, -55], [39, -30], [20, -30]], {}, (result, input) => {
+    const condo = verifyTallerCondo(result, input);
+    assert.equal(result.tallerCondo.mode, 'scenario');
+    assert.notDeepEqual(condo.footprint, filedRules.tallerCondo.concepts[0].footprint);
+    assert.equal(result.concepts.length, 2);
+  });
 
 await scenario('Filed four-storey example keeps GFA cap as roof rises', filedDeed, { storeys: 4 }, (result, input) => {
   verifyFits(result, input);

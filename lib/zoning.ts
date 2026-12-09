@@ -1,18 +1,23 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
 import { areaTolerance, combine, contains, expand, intersect, subtract } from './clipping';
+import {
+  classifyScheme, condoTarget, extraLargeFloorArea, highRiseHeight, largeBuildingAreaThreshold, largeBuildingParkingAreaPerBay, parkingBayMinimum,
+} from './condo-rules';
 import { envelopeRules, footprintRuleIds, formatStudyHeight } from './envelope-rules';
-import { aisleWidth, designs, filedParking, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayouts } from './fitting';
-import type { Design, ParkingLayout } from './fitting';
+import {
+  aisleWidth, designs, filedParking, fitCondoPlate, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayouts, surfaceBayUpperBound,
+} from './fitting';
+import type { ParkingLayout } from './fitting';
 import {
   areaOf, bounds, dot, edges, frontageRun, halfPlane, isSimpleParcel, length, maxCoordinate, maxParcelCorners,
-  minus, multiply, plus, ringRegion, segmentClearance, setbackBuffer, signedArea,
+  minus, multiply, plus, rectangle, ringRegion, segmentClearance, setbackBuffer, signedArea,
 } from './geometry';
 import { isFiledParcel, site, sources } from './site';
 import type {
   Check, Concept, ConceptExplanation, ElevatedPoint, EnvelopeExplanation, Evaluation, FootprintRuleId, HeightPlane,
   MassingAllowance, OpenSpaceTest, Point, Region, Ring, RuleReading, RuleResult, RuleResults, Scenario, SiteContext,
-  SourceReference,
+  SourceReference, StudyEvaluation,
 } from './types';
 
 const context = contextJSON as SiteContext;
@@ -22,6 +27,11 @@ const farRatio = 5;
 const streetHeightSlope = 2;
 const waterReviewDistance = 12;
 const dimensions = z.number().min(-maxCoordinate).max(maxCoordinate);
+const condoDesign = {
+  id: 'taller-condo',
+  name: 'Taller Condo',
+  description: 'One low-rise block with a continuous drive aisle and surface parking.',
+} as const;
 
 export const scenarioSchema = z.object({
   parcel: z.array(z.tuple([dimensions, dimensions])).min(3).max(maxParcelCorners),
@@ -50,6 +60,83 @@ const below = (value: number, maximum: number) => value - epsilon <= maximum;
 
 function check(id: string, label: string, pass: boolean, value: string, requirement: string, source?: string): Check {
   return { id, label, status: pass ? 'pass' : 'fail', value, requirement, source };
+}
+
+function review(id: string, label: string, value: string, requirement: string, source: string): Check {
+  return { id, label, status: 'review', value, requirement, source };
+}
+
+type CondoFrontage =
+  | { kind: 'street'; distance: number; facing: number; minimum: number }
+  | { kind: 'court'; depth: number; length: number; minimum: number };
+
+function condoFrontage(
+  plate: Ring, plot: Region, lane: ReturnType<typeof bounds>, bays: ReturnType<typeof bounds>[], frontageLength: number,
+): CondoFrontage | null {
+  const { left, right, bottom, top } = bounds(plate);
+  const width = right - left;
+  const perimeter = 2 * (width + top - bottom);
+  const facing = Math.max(0, Math.min(right, frontageLength) - Math.max(left, 0));
+  if (bottom <= 20 && facing > perimeter / 8) {
+    return { kind: 'street', distance: bottom, facing, minimum: perimeter / 8 };
+  }
+
+  const depth = 12;
+  const connectionWidth = Math.min(right, lane.right) - Math.max(left, lane.left);
+  if (width < perimeter / 6 || !above(connectionWidth, aisleWidth) || lane.top <= bottom - depth + epsilon) return null;
+  if (bays.some((bay) => {
+    const across = Math.max(0, Math.min(right, bay.right) - Math.max(left, bay.left));
+    const along = Math.max(0, Math.min(bottom, bay.top) - Math.max(bottom - depth, bay.bottom));
+    return across * along > areaTolerance;
+  })) return null;
+  if (!contains(plot, rectangle(left, bottom - depth, right, bottom))) return null;
+  return { kind: 'court', depth, length: width, minimum: perimeter / 6 };
+}
+
+function condoChecks(plotArea: number, storeys: number, roofHeight: number, plateArea: number, access: CondoFrontage): Check[] {
+  const grossArea = plateArea * storeys;
+  const scheme = classifyScheme([{ name: 'Block A', storeys, roofHeight, grossArea, farArea: grossArea }], plotArea);
+  const { classification } = scheme.blocks[0];
+  const frontageCheck = access.kind === 'street'
+    ? check('front-court', 'Street-facing façade', true, `${metres(access.distance)} from frontage · ${metres(access.facing)} faces street`,
+      `§53: within 20 m of the public road and facing it for more than one eighth of the perimeter (${metres(access.minimum)}).`, sources.frontCourtLaw)
+    : check('front-court', 'Connected front court', true, `${metres(access.depth)} deep · ${metres(access.length)} long`,
+      `§52(6): at least 12 m deep and ${metres(access.minimum)} long (one sixth of the perimeter), connected to a continuous 6 m aisle.`, sources.openSpaceLaw);
+  const checks: Check[] = [{
+    ...check('building-class', 'Building classification · Block A', classification.large && !classification.extraLarge && !classification.highRise,
+      `Large building · ${area(grossArea)} · ${formatStudyHeight(roofHeight)}`,
+      'A block is large above 2,000 m², or above 1,000 m² at 15 m or higher. This study stays below 10,000 m² per block and below 23 m.',
+      sources.classificationLaw),
+    sources: [
+      { label: 'Bangkok ordinance §5(101–102)', href: sources.classificationLaw },
+      { label: 'Bangkok ordinance §5(110)', href: sources.highRiseLaw },
+    ],
+  }, frontageCheck,
+  check('block-spacing', 'Spacing between blocks', true, 'One block', 'Same-site spacing applies between separate blocks. Two blocks over 9 m and below 23 m with facing openings require at least 6 m between them.', sources.blockSpacingLaw),
+  {
+    ...review('fire-egress', 'Fire escape and discharge', 'Stair and exit plans required',
+      'Provide a separate fire escape with compliant enclosure, exits, access distances and discharge. Confirm emergency lighting and signs for the final unit schedule.', sources.fireStairsLaw),
+    sources: [
+      { label: 'Bangkok ordinance §§42–46', href: sources.fireStairsLaw },
+      { label: 'Ministerial Regulation 55 §§27–32', href: sources.nationalOpenSpaceLaw },
+    ],
+  },
+  review('fire-systems', 'Fire protection systems', 'Fire design required',
+    `Provide at least ${Math.ceil(plateArea / 1_000)} extinguisher(s) per floor by area and verify placement, standpipes, hose connections and fire-stopped shafts.${
+      storeys >= 6 && grossArea > 2_000 ? ' §82 also requires one-hour protection of the continuous main stair for this block.' : ''}`, sources.fireSystemsLaw),
+  review('parking-design', 'Unit mix and vehicle turning', 'Parking schedule required',
+    'Verify the final number of units of 60 m² or more, the parking count based on that mix, turning and marked spaces. The modeled bays establish the gross-area minimum.', sources.parkingCountLaw),
+  review('environmental-review', 'Environmental assessment', 'Unit count and usable area required',
+    'Check the ONEP screening thresholds of 80 units or 4,000 m² of usable area against the actual schedule.', sources.eiaApplicability)];
+  if (grossArea > 2_000) {
+    checks.push(review('fire-alarm', 'Fire alarms on every floor', `${storeys} floors require coverage`,
+      'Confirm automatic detection, manual activation and audible or visible warning coverage in the fire design.', sources.nationalFireLaw));
+  }
+  if (classification.specialByHeight) {
+    checks.push(review('special-building', 'Special building review', 'Roof above 15 m',
+      'Confirm the applicable structural design, permit documents and fire provisions for this building with the reviewing authority.', sources.classificationLaw));
+  }
+  return checks;
 }
 
 function streetSetbackTier(width: number, tallerBuilding: boolean) {
@@ -166,7 +253,7 @@ function pendingRule(limit: number | null, footprintLimit: number | null = null,
   return { status, footprintLimit, example: reading(limit), concept: reading(limit) };
 }
 
-export function evaluate(input: Scenario): Evaluation {
+function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
   const { parcel, frontage, roadWidth, use, storeys, floorHeight, scale } = input;
   const signed = signedArea(parcel);
   const plotArea = Math.abs(signed);
@@ -178,7 +265,7 @@ export function evaluate(input: Scenario): Evaluation {
   const waterDistance = regionClearance(plot, context.water);
   const mapExtent = ringRegion(context.coverage);
   const outsideMap = areaOf(subtract(plot, mapExtent));
-  const siteReview: Evaluation['siteReview'] = {
+  const siteReview: StudyEvaluation['siteReview'] = {
     waterOverlap: waterOverlapArea > areaTolerance ? waterOverlap : [],
     waterOverlapArea: waterOverlapArea > areaTolerance ? waterOverlapArea : 0,
     waterNearby: waterDistance !== null && waterDistance <= waterReviewDistance + epsilon,
@@ -203,16 +290,16 @@ export function evaluate(input: Scenario): Evaluation {
   const parcelFiled = isFiledParcel(parcel);
   const geometryFiled = frontage === 0 && parcelFiled;
   const roadFiled = geometryFiled && roadWidth === site.frontageWidth;
-  const road: Evaluation['road'] = {
+  const road: StudyEvaluation['road'] = {
     near: [a, b],
     far: [plus(a, multiply(inward, -roadWidth)), plus(b, multiply(inward, -roadWidth))],
     inward,
   };
-  const base: Evaluation = {
+  const base: StudyEvaluation = {
     status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null, openSpaceCoverageLimit: null,
     fullAllowance: {
       status: 'unresolved', floorArea: null, height: null,
-      explanation: 'The full regulatory allowance is unresolved. This study models small residential concepts only. Larger and high-rise building classes and project-specific approvals need further evaluation. The FAR budget alone does not establish achievable floor area or height.',
+      explanation: 'The full regulatory allowance is unresolved. The studies cover compact residential designs and one low-rise condo block with surface parking. Additional blocks, high-rise and extra-large building classes, and project-specific approvals need further evaluation. The FAR budget alone does not establish achievable floor area or height.',
     },
     frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [], siteReview,
     mode: roadFiled ? 'filed' : 'scenario',
@@ -225,8 +312,8 @@ export function evaluate(input: Scenario): Evaluation {
 
   const maxFloorArea = farRatio * plotArea;
   const openSpaceCoverageLimit = openSpaceCoverage(plotArea, storeys);
-  const profileFloorArea = apartments ? buildingHeight >= 15 ? 1_000 : 1_999.99 : 300;
-  const profileHeight = apartments ? 22.99 : 8;
+  const profileFloorArea = taller ? extraLargeFloorArea - 0.01 : apartments ? buildingHeight >= 15 ? 1_000 : 1_999.99 : 300;
+  const profileHeight = apartments ? highRiseHeight - 0.01 : 8;
   if (!below(buildingHeight, profileHeight) || (!apartments && storeys > 2)) {
     return {
       ...base, status: 'outside-profile', maxFloorArea, profileFloorArea, openSpaceCoverageLimit, heightLimit: profileHeight,
@@ -306,7 +393,7 @@ export function evaluate(input: Scenario): Evaluation {
     },
   };
   explanation.rules['open-space'].sources = openSpaceTests(plotArea, 0, storeys).map((test) => test.source);
-  const result: Evaluation = {
+  const result: StudyEvaluation = {
     ...base, maxFloorArea, profileFloorArea, openSpaceCoverageLimit, frontSetback, privateSetback, heightLimit,
     setbackRegion: buildGround, buildableArea: geometricArea > 0 ? null : 0, explanation,
   };
@@ -333,7 +420,10 @@ export function evaluate(input: Scenario): Evaluation {
     return { plane: planeThrough(Math.max(top, depth)), clearance: [[...point, buildingHeight], [...point, heightAt(depth)]] };
   }
 
-  function candidate(design: Design, footprint: Ring, layout: ParkingLayout, units: number): Concept | null {
+  function candidate(
+    design: Pick<Concept, 'id' | 'name' | 'description'>, footprint: Ring, layout: ParkingLayout,
+    units: number, condoAccess?: CondoFrontage,
+  ): Concept | null {
     const building = ringRegion(footprint);
     const footprintArea = Math.abs(signedArea(footprint));
     const floorArea = footprintArea * storeys;
@@ -354,7 +444,7 @@ export function evaluate(input: Scenario): Evaluation {
 
     const checks: Check[] = [
       check('zone', 'Yo.7-10 coverage', true, 'Inside mapped zone', 'The outline is inside the BMA zone polygon.', sources.zoning),
-      { ...check('scope', 'Residential study scope', below(floorArea, profileFloorArea), `${storeys} ${storeys === 1 ? 'storey' : 'storeys'}, ${area(floorArea)}`,
+      ...(condoAccess ? condoChecks(plotArea, storeys, buildingHeight, footprintArea, condoAccess) : [{ ...check('scope', 'Residential study scope', below(floorArea, profileFloorArea), `${storeys} ${storeys === 1 ? 'storey' : 'storeys'}, ${area(floorArea)}`,
         apartments ? 'App study limits: below 23 m and 2,000 m²; from 15 m, at most 1,000 m². These keep the study below high-rise and large-building classifications, which are not universal development prohibitions.'
           : 'App study limits: up to 2 storeys, 8 m and 300 m². These are discretionary modeling limits, not legal development maxima.',
         apartments ? sources.classificationLaw : '#study-scope'),
@@ -362,9 +452,9 @@ export function evaluate(input: Scenario): Evaluation {
         { label: 'Bangkok ordinance §5(101), large-building classification', href: sources.classificationLaw },
         { label: 'Bangkok ordinance §5(110), high-rise classification', href: sources.highRiseLaw },
         { label: 'App study scope', href: '#study-scope' },
-      ] : [{ label: 'App study scope', href: '#study-scope' }] },
+      ] : [{ label: 'App study scope', href: '#study-scope' }] }]),
       check('lot', 'Footprint inside plot', outsideArea <= areaTolerance, `${area(outsideArea)} outside`, 'All proposed floor plates stay within the plot.', sources.plan),
-      check('far', 'Floor area ratio', below(floorArea, maxFloorArea), `${number(floorArea / plotArea)} : 1`, `Maximum 5 : 1 (${area(maxFloorArea)} for this plot).`, sources.planningRatios),
+      check('far', 'Floor area ratio', below(floorArea, maxFloorArea), `${number(floorArea / plotArea)} : 1`, `Maximum 5 : 1 (${area(maxFloorArea)} for this plot).${taller ? ' The study counts every modeled floor in scheme FAR.' : ''}`, sources.planningRatios),
       { ...check('open', 'Qualifying open space', above(openArea, minimumOpen), area(openArea),
         `At least ${area(minimumOpen)}: ${conceptOpenSpaceTests.map((test) => `${test.label} = ${area(test.requiredArea)}${test.governs ? ' (governs)' : ''}`).join('; ')}.`, sources.openSpaceLaw),
       sources: conceptOpenSpaceTests.map((test) => test.source) },
@@ -377,6 +467,7 @@ export function evaluate(input: Scenario): Evaluation {
     ];
 
     if (apartments && layout.lane) {
+      const parkingCount = layout.bays.length;
       const localLane = layout.lane.map(toLocal);
       const lane = bounds(localLane);
       const width = lane.right - lane.left;
@@ -389,13 +480,18 @@ export function evaluate(input: Scenario): Evaluation {
           return (Math.abs(stall.right - lane.left) <= epsilon || Math.abs(stall.left - lane.right) <= epsilon)
             && stall.bottom >= lane.bottom - epsilon && stall.top <= lane.top + epsilon;
         });
+      const areaMinimum = parkingBayMinimum(true, floorArea, 0);
       checks.push(
-        check('parking', 'Parking provision', layout.bays.length === units && above(floorArea, units * 60),
-          `${layout.bays.length} bays, ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw),
-        check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (units < 15 || roadWidth >= 6),
+        taller
+          ? check('parking', 'Parking provision · gross-area minimum', parkingCount >= areaMinimum,
+            `${parkingCount} bays provided · ${areaMinimum} by area`,
+            'One 2.4 × 5 m bay per 120 m² of gross area, rounded up. The unit schedule can require more.', sources.parkingCountLaw)
+          : check('parking', 'Parking provision', parkingCount === units && above(floorArea, units * 60),
+            `${parkingCount} bays, ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw),
+        check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (parkingCount < 15 || roadWidth >= 6),
           `${metres(width)} aisle, ${metres(roadWidth)} road`, 'Continuous 6 m lane from frontage to each bay. At 15+ bays, frontage width must also be at least 6 m; the public-road continuation is checked separately.', sources.accessLaw),
       );
-      if (units >= 15) {
+      if (parkingCount >= 15) {
         checks.push({
           id: 'road-continuation', label: 'Public-road continuation', status: roadFiled ? 'pass' : 'review',
           value: roadFiled ? 'Filed 6–8 m route to 30 m Lat Phrao Road' : 'Scenario route unverified',
@@ -434,7 +530,8 @@ export function evaluate(input: Scenario): Evaluation {
       id: 'survey', label: 'Survey and road alignment', status: 'review',
       value: roadFiled ? 'Plan-derived parcel, filed 6 m road width'
         : parcelFiled ? `Plan-derived parcel, scenario ${metres(roadWidth)} road${frontage === 0 ? '' : ' and frontage'}` : 'Scenario parcel, frontage and road',
-      requirement: 'Confirm cadastral corners, legal road edges and the height datum against survey control.', source: sources.road,
+      requirement: taller ? 'Survey the cadastral corners, legal road edges, height datum and rooftop structures before confirming the street-height and 23 m classification measurements.'
+        : 'Confirm cadastral corners, legal road edges and the height datum against survey control.', source: sources.road,
     });
     checks.push({
       id: 'full-allowance', label: 'Full regulatory allowance', status: 'review', value: 'Unresolved beyond study scope',
@@ -443,13 +540,21 @@ export function evaluate(input: Scenario): Evaluation {
 
     const available = componentContaining(subtract(buildGround, layout.paving), building);
     if (!contains(available, footprint)) return null;
-    const cap = footprintCap(plotArea, areaOf(available), pavement, storeys, profileFloorArea);
-    const allocated = growEnvelope(building, available, cap.area);
+    const connectedArea = areaOf(available);
+    const parkingLimit = taller ? layout.bays.length * largeBuildingParkingAreaPerBay / storeys : Infinity;
+    const cap = footprintCap(plotArea, Math.min(connectedArea, parkingLimit), pavement, storeys, profileFloorArea);
+    // The taller option's example uses its checked plate. Growing it could
+    // invalidate the street-facing façade, front court or bay count.
+    const allocated = taller ? building : growEnvelope(building, available, cap.area);
     const allocatedArea = areaOf(allocated);
     const reservedOpen = subtract(plot, allocated);
     const plantable = subtract(reservedOpen, layout.paving);
     const allowedOpenArea = areaOf(reservedOpen);
     const minimumPlantedArea = allowedOpenArea * 0.5;
+    const budgetLimits = cap.governs.map((id) => id === 'layout' && parkingLimit <= connectedArea + areaTolerance
+      ? 'Surface parking' : envelopeRules[id].name);
+    const placementLimits = taller && cap.area - allocatedArea > 0.1;
+    const limitingRule = placementLimits ? 'Fitted layout and street access' : budgetLimits.join(' + ');
     const allowance: MassingAllowance = {
       region: allocated,
       planting: areaSlice(plantable, minimumPlantedArea + 0.015, origin, inward),
@@ -460,7 +565,7 @@ export function evaluate(input: Scenario): Evaluation {
       minimumOpenArea: minimumOpenArea(plotArea, allocatedArea, storeys),
       openSpaceTests: openSpaceTests(plotArea, allocatedArea, storeys),
       minimumPlantedArea,
-      limitingRule: cap.governs.map((id) => envelopeRules[id].name).join(' + '),
+      limitingRule,
     };
     const exampleFrontPoint = nearestToStreet(allocated.flat(2));
     const exampleFront = depthOf(exampleFrontPoint);
@@ -481,17 +586,88 @@ export function evaluate(input: Scenario): Evaluation {
       layout: quantityRule('layout', reading(cap.limits.layout, allocatedArea), reading(cap.limits.layout, footprintArea)),
     };
     rules['open-space'].sources = conceptOpenSpaceTests.map((test) => test.source);
+    if (taller) {
+      const layoutNotes = [`Connected area after paving is ${area(connectedArea)}. ${layout.bays.length} modeled bays support up to ${area(parkingLimit * storeys)} GFA before the unit schedule review.`];
+      if (placementLimits) {
+        for (const id of cap.governs) rules[id].status = 'headroom';
+        rules.layout.status = 'governs';
+        layoutNotes.push('The displayed plate also fits the modeled street-facing façade or connected front court.');
+      }
+      for (const basis of ['example', 'concept'] as const) rules.layout[basis].notes = layoutNotes;
+      rules.layout.sources = [
+        { label: 'Bangkok ordinance §§84–85', href: sources.parkingCountLaw },
+        { label: 'Bangkok ordinance §§52–53', href: sources.frontCourtLaw },
+      ];
+    }
     const conceptExplanation: ConceptExplanation = {
-      rules, governs: cap.governs, footprintLimit: cap.area, layoutArea: available,
+      rules, governs: placementLimits ? ['layout'] : cap.governs, footprintLimit: cap.area, layoutArea: available,
       openGround: open, exampleOpenGround: reservedOpen, examplePlanting: plantable,
       heightViews: { example: roofHeightView(exampleFrontPoint), concept: roofHeightView(frontPoint) },
     };
 
     return {
-      id: design.id, name: design.name, description: design.description, footprint, floorArea,
+      id: design.id, name: design.name, description: design.description, footprint, storeys, floorArea,
       height: buildingHeight, footprintArea, openArea, plantedArea, far: floorArea / plotArea,
       units, paving: layout.paving, planting, parking: layout.bays, accessLane: layout.lane,
       checks, openSpaceTests: conceptOpenSpaceTests, allowance, explanation: conceptExplanation,
+    };
+  }
+
+  function toWorldLayout(layout: ParkingLayout): ParkingLayout {
+    return {
+      lane: layout.lane?.map(toWorld) ?? null, bays: layout.bays.map((bay) => bay.map(toWorld)),
+      paving: layout.paving.map((polygon) => polygon.map((ring) => ring.map(toWorld))),
+    };
+  }
+
+  const localPlot = ringRegion(localParcel);
+  if (taller) {
+    const classificationMinimum = largeBuildingAreaThreshold(buildingHeight);
+    const minimumPlate = (classificationMinimum + 0.02) / storeys;
+    const maximumPlate = Math.min(geometricArea, maxFloorArea / storeys, openSpaceCoverageLimit, profileFloorArea / storeys);
+    if (maximumPlate < minimumPlate) {
+      return { ...result, message: `At ${formatStudyHeight(buildingHeight)}, the setbacks, street-height plane and area budgets leave too little room for a large-building plate.` };
+    }
+    const minimumBays = parkingBayMinimum(true, minimumPlate * storeys, 0);
+    const maximumBays = Math.min(surfaceBayUpperBound(localPlot), parkingBayMinimum(true, maximumPlate * storeys, 0), roadWidth < 6 ? 14 : Infinity);
+    const localGround = buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
+    let best: { footprint: Ring; layout: ParkingLayout; access: CondoFrontage; plateArea: number } | null = null;
+    let foundAisle = false;
+
+    for (let bays = maximumBays; bays >= minimumBays; bays--) {
+      const parkingPlate = bays * largeBuildingParkingAreaPerBay / storeys;
+      const largestWithBays = Math.min(maximumPlate, parkingPlate);
+      if (best && largestWithBays <= best.plateArea + 0.03) break;
+      let layoutsChecked = 0;
+      for (const layout of parkingLayouts(localPlot, localStreet, bays)) {
+        if (!layout.lane) continue;
+        foundAisle = true;
+        const lane = bounds(layout.lane);
+        const bayBounds = layout.bays.map(bounds);
+        const frontageFor = (plate: Ring) => condoFrontage(plate, localPlot, lane, bayBounds, frontageLength);
+        const available = subtract(localGround, layout.paving);
+        const cap = footprintCap(plotArea, Math.min(areaOf(available), parkingPlate), areaOf(layout.paving), storeys, profileFloorArea);
+        const plate = fitCondoPlate(available, Math.max(minimumPlate, (best?.plateArea ?? 0) + 0.002), cap.area - 0.03,
+          (trial) => frontageFor(trial) !== null);
+        if (plate) {
+          const access = frontageFor(plate);
+          if (access) best = { footprint: plate, layout, access, plateArea: Math.abs(signedArea(plate)) };
+        }
+        if (++layoutsChecked === 8 || (best && best.plateArea >= largestWithBays - 0.05)) break;
+      }
+    }
+
+    const placed = best && candidate(condoDesign, best.footprint.map(toWorld), toWorldLayout(best.layout), 0, best.access);
+    if (!placed) {
+      const message = minimumBays >= 15 && roadWidth < 6
+        ? 'The modeled road is below 6 m. The required parking count needs a 6 m public approach to a wider road.'
+        : !foundAisle ? `No continuous 6 m drive aisle and at least ${minimumBays} surface bays fit at this frontage.`
+          : 'Surface parking leaves too little qualifying space for a large-building plate with a street-facing façade or connected front court.';
+      return { ...result, message };
+    }
+    return {
+      ...result, status: 'ready', concepts: [placed], buildableArea: placed.footprintArea,
+      envelope: [{ region: placed.allowance.region, roof: 'scope', height: placed.height }],
     };
   }
 
@@ -507,12 +683,8 @@ export function evaluate(input: Scenario): Evaluation {
     }
   }
 
-  const localPlot = ringRegion(parcel.map(toLocal));
   function fit(layout: ParkingLayout, units: number) {
-    const worldLayout: ParkingLayout = {
-      lane: layout.lane?.map(toWorld) ?? null, bays: layout.bays.map((bay) => bay.map(toWorld)),
-      paving: layout.paving.map((polygon) => polygon.map((ring) => ring.map(toWorld))),
-    };
+    const worldLayout = toWorldLayout(layout);
     const available = subtract(buildGround, worldLayout.paving);
     const cap = footprintCap(plotArea, areaOf(available), areaOf(worldLayout.paving), storeys, profileFloorArea);
     const localAvailable = available.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
@@ -554,4 +726,28 @@ export function evaluate(input: Scenario): Evaluation {
     buildableArea: first?.footprintArea ?? result.buildableArea,
     envelope: first ? [{ region: first.region, roof: 'scope', height: first.height }] : [],
   };
+}
+
+export function evaluate(input: Scenario): Evaluation {
+  const residential = evaluateStudy(input);
+  if (residential.status === 'outside-zone') return { ...residential, tallerCondo: residential };
+  if (input.use === 'house') {
+    return { ...residential, tallerCondo: {
+      ...residential, status: 'outside-profile', message: 'Taller Condo is available for apartment scenarios.',
+      profileFloorArea: null, openSpaceCoverageLimit: null, heightLimit: null, frontSetback: null, privateSetback: null,
+      setbackRegion: [], buildableArea: null, explanation: null, envelope: [], concepts: [],
+    } };
+  }
+
+  const floorHeight = condoTarget.roofHeight / condoTarget.storeys;
+  const target = evaluateStudy({ ...input, storeys: condoTarget.storeys, floorHeight }, true);
+  if (target.status === 'ready') return { ...residential, tallerCondo: target };
+  for (let storeys = condoTarget.storeys - 1; storeys >= condoTarget.minimumStoreys; storeys--) {
+    const alternative = evaluateStudy({ ...input, storeys, floorHeight }, true);
+    if (alternative.status === 'ready') return { ...residential, tallerCondo: alternative };
+  }
+  return { ...residential, tallerCondo: {
+    ...target,
+    message: `No study fit from ${condoTarget.minimumStoreys} to ${condoTarget.storeys} storeys. At the eight-storey target: ${target.message ?? 'No fitting large-building layout was found.'}`,
+  } };
 }

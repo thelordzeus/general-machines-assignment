@@ -4,7 +4,7 @@ import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { frontageRun } from '@/lib/geometry';
-import type { Concept, Evaluation, MapContext, Point, Region, Ring, Scenario } from '@/lib/types';
+import type { Concept, MapContext, Point, Region, Ring, Scenario, StudyEvaluation } from '@/lib/types';
 
 function path(ring: Ring) {
   return ring.length ? `M ${ring.map(([x, y]) => `${x},${-y}`).join(' L ')} Z` : '';
@@ -43,7 +43,7 @@ interface Props {
   context: MapContext;
   zone: Region;
   scenario: Scenario;
-  evaluation: Evaluation | null;
+  evaluation: StudyEvaluation | null;
   concept: Concept | null;
   overlay: RuleOverlay | null;
   showEnvelope: boolean;

@@ -51,7 +51,8 @@ test('valid numeric typing applies live while invalid drafts retain the applied 
   });
 
   const roof = page.locator('.rule-lead');
-  const heights = page.locator('.concept-metrics div').filter({ hasText: 'Building height' }).locator('dd');
+  const heights = page.locator('.concept-card:not([data-concept="taller-condo"]) .concept-metrics div')
+    .filter({ hasText: 'Building height' }).locator('dd');
   const floor = page.getByRole('spinbutton', { name: 'Floor-to-floor' });
   const road = page.getByRole('spinbutton', { name: 'Road width' });
   const frontSetback = page.locator('.setback-summary div').filter({ hasText: 'Front setback' }).locator('strong');
@@ -118,7 +119,7 @@ test('invalid closed plots and blocked requests explain why no results are avail
   await expect(page.locator('.concept-card')).toHaveCount(0);
 
   await resetInputs(page).click();
-  await expect(viewer).toContainText(/2 fitting concepts|Site review required/);
+  await expect(viewer).toContainText(/3 fitting concepts|Site review required/);
   await expect(page.locator('.setback-outline')).toHaveCount(1);
   await page.route(evaluateRoute, (route) => route.abort('blockedbyclient'), { times: 1 });
   const blocked = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/api/evaluate'));
@@ -133,8 +134,8 @@ test('invalid closed plots and blocked requests explain why no results are avail
   await expect(page.locator('.concept-card')).toHaveCount(0);
   await road.fill('8');
   await road.press('Enter');
-  await expect(viewer).toContainText(/2 fitting concepts|Site review required/);
-  await expect(page.locator('.concept-card')).toHaveCount(2);
+  await expect(viewer).toContainText(/3 fitting concepts|Site review required/);
+  await expect(page.locator('.concept-card')).toHaveCount(3);
 
   await page.getByRole('button', { name: 'Draw plot' }).click();
   await expect(envelope).toContainText('Finish the plot outline');
@@ -148,6 +149,11 @@ test('invalid closed plots and blocked requests explain why no results are avail
   await expect(viewer).toContainText('No fitting model');
   await expect(envelope).toContainText('Setback and height outline');
   await expect(concepts).toContainText('No fitting concepts to show.');
+  const unavailableCondo = concepts.locator('[data-concept="taller-condo"]');
+  await expect(unavailableCondo).toContainText('No study fit from 5 to 8 storeys');
+  await unavailableCondo.getByRole('button', { name: 'View limits' }).click();
+  await expect(envelope).toContainText('22.95 m roof height');
+  await expect(page.locator('.scene-label')).toHaveText('Taller Condo');
 });
 
 test('an outside-zone plot keeps a truthful badge during overlapping evaluations', async ({ page }) => {
@@ -204,7 +210,7 @@ test('an outside-zone plot keeps a truthful badge during overlapping evaluations
     await expect(viewer).toContainText('Updating the model…');
     expect.soft(await zone.textContent()).toMatch(/^(Checking zone…|Outside Yo\.7-10)$/);
     await expect(page.locator('#envelope')).toContainText('Updating rules…');
-    await expect(page.locator('#concepts')).toContainText('Updating both concepts…');
+    await expect(page.locator('#concepts')).toContainText('Updating concepts…');
 
     const later = page.waitForResponse((response) => isEvaluation(response) && response.request().postDataJSON().roadWidth === 10);
     await road.fill('10');
@@ -221,7 +227,8 @@ test('an outside-zone plot keeps a truthful badge during overlapping evaluations
   await expect(viewer).toContainText('Outside the supported zone');
   await expect(zone).toHaveText('Outside Yo.7-10');
   await expect(road).toHaveValue('10');
-  await expect(page.locator('.concept-card, .allowance-summary, .setback-outline')).toHaveCount(0);
+  await expect(page.locator('.concept-metrics, .allowance-summary, .setback-outline')).toHaveCount(0);
+  await expect(page.locator('[data-concept="taller-condo"]')).toContainText('outside mapped Yo.7-10');
 });
 
 test('restoring the filed corners restores the confirmed road width', async ({ page }) => {
@@ -278,7 +285,7 @@ test('the road metric uses assumptions for a changed frontage and a new pond plo
   await expect(page.locator('.source-note')).toContainText('The district confirms 6.00 m at the filed north frontage of deed 3128.');
   await resetInputs(page).click();
   await expect(width.locator('dt')).toHaveText('Confirmed public ROW');
-  await expect(page.locator('.viewer-status-copy')).toContainText(/2 fitting concepts|Site review required/);
+  await expect(page.locator('.viewer-status-copy')).toContainText(/3 fitting concepts|Site review required/);
 });
 
 test.describe('expanded portrait plan gestures', () => {
@@ -501,3 +508,80 @@ test('the street setback and volume show the precise 15 m clearance transition',
   await expect(reading).toContainText('The modeled roof is 15.04 m.');
   await expect(reading).toContainText('The street tier gives 1 m inside the modeled frontage.');
 });
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'Taller Condo on a phone' : 'Taller Condo on a laptop', () => {
+    test.use({ reducedMotion: 'reduce', ...(mobile ? {
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1,
+    } : {}) });
+
+    test('all three alternatives change the model and the taller option refits after edits', async ({ page }) => {
+      const nav = (name) => page.getByRole('link', { name, exact: true }).click();
+      const picker = page.getByRole('group', { name: 'Choose a concept', exact: true });
+      const selected = page.locator('.scene-label');
+      const model = page.locator('canvas[role="img"]');
+      const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+      const names = ['Courtyard Wing', 'Taller Condo', 'Garden Bar'];
+      const options = [
+        { id: 'courtyard', name: names[0], height: '10.8 m', storeys: '3', floorArea: '1,860' },
+        { id: 'taller-condo', name: names[1], height: '22.95 m', storeys: '8', floorArea: '5,999.76' },
+        { id: 'garden', name: names[2], height: '10.8 m', storeys: '3', floorArea: '1,665' },
+      ];
+      await expect(model).toBeVisible();
+      await expect(selected).toHaveText(names[0]);
+      await nav('Concepts');
+      await expect(picker.getByRole('button')).toHaveText(names);
+      await expect(page.locator('.concept-card h3')).toHaveText(names);
+      const view = page.viewportSize();
+      const clip = { x: Math.round(view.width * 0.16), y: Math.round(view.height * 0.32),
+        width: Math.round(view.width * (mobile ? 0.68 : 0.36)), height: Math.round(view.height * 0.29) };
+      const views = [];
+      for (const option of options) {
+        await picker.getByRole('button', { name: option.name, exact: true }).click();
+        await expect(selected).toHaveText(option.name);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        views.push(await page.screenshot({ clip }));
+        await nav('Concepts');
+        const card = page.locator(`[data-concept="${option.id}"]`);
+        await expect(card).toHaveClass(/current-concept/);
+        await expect(page.locator('.concept-card .concept-metrics:visible')).toHaveCount(1);
+        await expect(card.locator('.concept-metrics')).toBeVisible();
+        await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Building height' }).locator('dd')).toHaveText(option.height);
+        await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Storeys' }).locator('dd')).toHaveText(option.storeys);
+        await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Gross floor area' }).locator('dd')).toContainText(option.floorArea);
+        await expect(card.locator('.checklist')).toContainText('Floor area ratio');
+        await expect(card.locator('.checklist')).toBeVisible();
+      }
+      expect(views[0].equals(views[1])).toBe(false);
+      expect(views[1].equals(views[2])).toBe(false);
+      expect(views[0].equals(views[2])).toBe(false);
+
+      await picker.getByRole('button', { name: 'Taller Condo', exact: true }).click();
+      await expect(page.locator('#envelope .rule-lead')).toContainText('Surface parking');
+      await nav('Inputs');
+      await expect(page.locator('.setback-summary')).toContainText('3 m');
+      const roadEvaluation = page.waitForResponse((response) => isEvaluation(response) && response.request().postDataJSON().roadWidth === 8);
+      await page.getByRole('spinbutton', { name: 'Road width' }).fill('8');
+      const widthChange = await (await roadEvaluation).json();
+      expect(widthChange.tallerCondo.frontSetback).toBe(2);
+      expect(widthChange.tallerCondo.concepts[0].height).toBe(22.95);
+      expect(widthChange.tallerCondo.concepts[0].checks.find((check) => check.id === 'road-continuation').status).toBe('review');
+      await expect(page.locator('.setback-summary div').first()).toContainText('2 m');
+
+      await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+      const parcelEvaluation = page.waitForResponse(isEvaluation);
+      await page.getByRole('button', { name: 'Plot corner 3', exact: true }).press('ArrowRight');
+      const plotChange = await (await parcelEvaluation).json();
+      expect(plotChange.tallerCondo.area).not.toBe(widthChange.tallerCondo.area);
+      expect(plotChange.tallerCondo.concepts[0].height).toBe(22.95);
+      expect(plotChange.concepts.map((concept) => concept.id)).toEqual(['courtyard', 'garden']);
+      await page.getByRole('button', { name: '3D view', exact: true }).click();
+      await expect(selected).toHaveText('Taller Condo');
+      await nav('Concepts');
+      const tallerCard = page.locator('[data-concept="taller-condo"]');
+      await expect(tallerCard.locator('.check-item.review').filter({ hasText: 'Fire escape and discharge' })).toHaveCount(1);
+      await expect(tallerCard.locator('.check-item.review').filter({ hasText: 'Fire alarms on every floor' })).toHaveCount(1);
+      expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+    });
+  });
+}

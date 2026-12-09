@@ -8,6 +8,7 @@ import {
   Crosshair, Layers3, Map, MapPin, Minus, PanelRightClose, PanelRightOpen, PencilLine, Plus, RotateCcw,
   SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
+import { classifyScheme, condoTarget, filedCondoBlocks, openingFacadeSpacing } from '@/lib/condo-rules';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { formatStudyHeight } from '@/lib/envelope-rules';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
@@ -26,6 +27,13 @@ const Scene3D = dynamic(() => import('./scene-3d').then((module) => module.Scene
 const format = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const fixed = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const scenarioWidth = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const conceptOptions = [
+  { id: 'courtyard', name: 'Courtyard Wing' },
+  { id: 'taller-condo', name: 'Taller Condo' },
+  { id: 'garden', name: 'Garden Bar' },
+] as const;
+const filedCondo = classifyScheme(filedCondoBlocks, site.deedArea);
+const filedBlockSpacing = openingFacadeSpacing(filedCondoBlocks[0].roofHeight, filedCondoBlocks[1].roofHeight);
 
 type ScenarioResult = { scenario: Scenario } & (
   | { data: Evaluation; error?: never }
@@ -93,33 +101,33 @@ function hasRoadContinuationReview(concept: Concept | null) {
   return concept?.checks.some(({ id, status }) => id === 'road-continuation' && status === 'review') ?? false;
 }
 
-function ConceptPanel({ concept, active, needsSiteReview, onSelect }: {
-  concept: Concept; active: boolean; needsSiteReview: boolean; onSelect: () => void;
+function ConceptPanel({ option, concept, reason, active, needsSiteReview, onSelect }: {
+  option: typeof conceptOptions[number]; concept: Concept | null; reason?: string; active: boolean; needsSiteReview: boolean; onSelect: () => void;
 }) {
-  const failures = concept.checks.filter((check) => check.status === 'fail').length;
-  const passed = concept.checks.filter((check) => check.status === 'pass').length;
-
-  return <article className={`concept-card ${active ? 'current-concept' : ''}`}>
+  const failures = concept?.checks.filter((check) => check.status === 'fail').length ?? 0;
+  const passed = concept?.checks.filter((check) => check.status === 'pass').length ?? 0;
+  const proposedCondo = concept?.id === 'taller-condo';
+  return <article className={`concept-card ${active ? 'current-concept' : ''}`} data-concept={option.id}>
     <header className="concept-head">
-      <div>
-        <span className="eyebrow">{concept.id === 'courtyard' ? 'Concept A' : 'Concept B'}</span>
-        <h3>{concept.name}</h3>
-      </div>
-      <button className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active}>
-        {active ? <><Check /> In view</> : <>Show in view <ArrowUpRight /></>}
+      <h3>{option.name}</h3>
+      <button type="button" className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active}>
+        {active ? <><Check /> In view</> : <>{concept ? 'Show in view' : 'View limits'} <ArrowUpRight /></>}
       </button>
     </header>
-    <p className="concept-description">{concept.description}</p>
-    <dl className="concept-metrics">
-      <div><dt>Gross floor area</dt><dd>{format.format(concept.floorArea)} <span>m²</span></dd></div>
-      <div><dt>Building height</dt><dd>{format.format(concept.height)} <span>m</span></dd></div>
-      <div><dt>Open space</dt><dd>{format.format(concept.openArea)} <span>m²</span></dd></div>
-    </dl>
-    <div className="checklist-heading"><h4>Rule checks</h4><span className={`pill ${failures ? 'pill-fail' : needsSiteReview ? 'pill-review' : 'pill-pass'}`}>
-      {failures ? `${failures} failed` : needsSiteReview ? 'Site review' : `${passed} modeled passes`}
-    </span></div>
-    <ul className="checklist">{concept.checks.map((check) => <CheckItem key={check.id} check={check} />)}</ul>
-    <OpenSpaceBreakdown tests={concept.openSpaceTests} />
+    {concept ? <div hidden={!active}>
+      <p className="concept-description">{concept.description}{proposedCondo && concept.storeys < condoTarget.storeys && ` The eight-storey target did not fit. This layout fits at ${concept.storeys} storeys.`}</p>
+      <dl className="concept-metrics">
+        <div><dt>Storeys</dt><dd>{concept.storeys}</dd></div>
+        <div><dt>Building height</dt><dd>{proposedCondo ? formatStudyHeight(concept.height) : <>{format.format(concept.height)} <span>m</span></>}</dd></div>
+        <div><dt>Area per floor</dt><dd>{fixed.format(concept.footprintArea)} <span>m²</span></dd></div>
+        <div><dt>Gross floor area</dt><dd>{(proposedCondo ? fixed : format).format(concept.floorArea)} <span>m²</span></dd></div>
+      </dl>
+      <div className="checklist-heading"><h4>Rule checks</h4><span className={`pill ${failures ? 'pill-fail' : needsSiteReview || proposedCondo ? 'pill-review' : 'pill-pass'}`}>
+        {failures ? `${failures} failed` : needsSiteReview ? 'Site review' : proposedCondo ? 'Design review' : `${passed} modeled passes`}
+      </span></div>
+      <ul className="checklist">{concept.checks.map((check) => <CheckItem key={check.id} check={check} />)}</ul>
+      <OpenSpaceBreakdown tests={concept.openSpaceTests} />
+    </div> : <p className="concept-description">{reason}</p>}
   </article>;
 }
 
@@ -128,6 +136,8 @@ const sourceCards = [
   { name: 'Planning office letter', description: '18 October 2018. Confirms Yo.7-10 for the deed.', url: sources.zoning },
   { name: 'Site plan and deed area', description: 'The filed plan for The Excel Ladprao–Sutthisan gives the 83.87 m frontage. The Land Office records 5,364 m².', url: sources.plan, detail: { name: 'Land Office letter', url: sources.area } },
   { name: 'Bangkok map layers', description: 'BMA 2025 footprints, roads, water and recorded building heights. Façade and roof-edge details are stylized. Buildings without recorded heights appear as outlines. Plan and 3D use the same display extract.', url: sources.basemap, detail: { name: 'Yo.7-10 polygon', url: sources.zoneGeometry } },
+  { name: 'Filed condo · Buildings A and B', description: `ONEP monitoring report, chapter 1, pp. 5–8. Both blocks have eight storeys and measure 22.95 m to the roof deck. Block A has ${fixed.format(filedCondo.blocks[0].grossArea)} m² and Block B has ${fixed.format(filedCondo.blocks[1].grossArea)} m². Both classify as large. Together they count ${fixed.format(filedCondo.farArea)} m² toward FAR (${fixed.format(filedCondo.far)} : 1). Facing façades with openings would require ${filedBlockSpacing} m between blocks.`, url: sources.condoMonitoring,
+    detail: { name: 'Full monitoring report archive', url: sources.fullCondoMonitoring } },
 ] as const;
 
 const filedCenter: Point = [-3, -30];
@@ -259,8 +269,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   }, [scenario]);
 
   const current = scenario === initialScenario ? { scenario, data: initialEvaluation } : result.scenario === scenario ? result : null;
-  const evaluation = draft ? null : current?.data ?? null;
+  const assessment = draft ? null : current?.data ?? null;
+  const tallerStudy = assessment?.tallerCondo;
+  const evaluation = (active === 'taller-condo' ? tallerStudy : assessment) ?? null;
   const concept = evaluation?.concepts.find(({ id }) => id === active) ?? evaluation?.concepts[0] ?? null;
+  const fittingCount = (assessment?.concepts.length ?? 0) + (tallerStudy?.concepts.length ?? 0);
+  const choices = assessment ? conceptOptions.flatMap((option) => {
+    const item = option.id === 'taller-condo' ? tallerStudy?.concepts[0] : assessment.concepts.find(({ id }) => id === option.id);
+    return item || option.id === 'taller-condo' ? [{ option, concept: item ?? null }] : [];
+  }) : [];
   const allowance = concept?.allowance;
   const minimumOpen = allowance?.minimumOpenArea ?? evaluation?.explanation?.rules['open-space'].example.limit;
   const basis = concept ? ruleBasis : 'example';
@@ -281,6 +298,12 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const failureFeedback = failure && <><strong>{failure.title}.</strong> {failure.message}</>;
   const problem = draftError || failure?.message || evaluation?.message;
   const noFit = evaluation && evaluation.status !== 'ready';
+
+  function showConcept(id: Concept['id']) {
+    setActive(id);
+    viewer.current?.focus({ preventScroll: true });
+    setSheetExpanded(false);
+  }
 
   function change<K extends keyof Scenario>(key: K, value: Scenario[K]) {
     setScenario((previous) => Object.is(previous[key], value) ? previous : { ...previous, [key]: value });
@@ -486,7 +509,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <div className="viewer-status-copy" role={failure || draftError ? 'alert' : 'status'}>
             <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : failure ? failure.title
               : outsideZone ? 'Outside the supported zone' : noFit ? 'No fitting model'
-              : needsSiteReview ? 'Site review required' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
+              : needsSiteReview ? 'Site review required' : `${fittingCount} fitting ${fittingCount === 1 ? 'concept' : 'concepts'}`}</strong>
             {problem && <p>{problem}</p>}
             {webglError && <p role="status">{webglError === 'webgl-context-lost' ? 'The browser lost its 3D graphics context.' : '3D graphics are unavailable in this browser.'} Plan editing remains available. 3D and Explore are disabled; reload to retry.</p>}
             {neighborhood === null && <p>Wider neighborhood unavailable. Plan and 3D show the smaller site extract.</p>}
@@ -505,7 +528,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       </div>
 
       <div className="map-bottom" ref={mapBottom}>
-        {!exploring && <div className={`scene-label map-glass ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : 'Plot boundary')}</div>}
+        {!exploring && <div className={`scene-label map-glass ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : active === 'taller-condo' ? 'Taller Condo' : 'Plot boundary')}</div>}
         {view === '3d' ? <p className="scene-guide" id="orbit-instructions">{exploring ? 'Drag to pan · Scroll or pinch to zoom' : <>
           <span className="mouse-guide">Drag to orbit · Right-drag to pan · Scroll to zoom</span>
           <span className="touch-guide">Drag to orbit · Pinch to zoom</span>
@@ -618,6 +641,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
                 </select><ChevronDown /></div></div>
                 <div className="field"><label htmlFor="floor-height">Floor-to-floor</label><NumberField key={inputReset} id="floor-height" unit="m" value={scenario.floorHeight} min={2.6} max={4.5} step={0.1} onChange={(value) => change('floorHeight', value)} /></div>
               </div>
+              {scenario.use === 'apartments' && <p className="field-hint">Storeys, floor height and scale control the compact studies. Taller Condo has its own eight-storey target. Plot and road edits apply to all options.</p>}
 
               <div className="field scale-field"><div className="range-label"><label htmlFor="footprint-scale">Footprint scale</label><output htmlFor="footprint-scale">{Math.round(scenario.scale * 100)}%</output></div>
                 <input type="range" id="footprint-scale" min={0.6} max={1.4} step={0.02} value={scenario.scale} onChange={(event) => change('scale', Number(event.target.value))} />
@@ -641,13 +665,18 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           </section>
       <section id="concepts" className="concept-section panel-section" aria-labelledby="concepts-title" aria-busy={pending} tabIndex={-1}>
         <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
-        {evaluation?.concepts.length ? <div className="concept-grid">{evaluation.concepts.map((item) => <ConceptPanel key={item.id} concept={item} active={concept?.id === item.id}
-          needsSiteReview={needsParcelReview || hasRoadContinuationReview(item)} onSelect={() => {
-          setActive(item.id);
-          viewer.current?.focus({ preventScroll: true });
-          setSheetExpanded(false);
-        }} />)}</div>
-          : <div className="card concept-placeholder">{failureFeedback ?? (draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating both concepts…' : 'No fitting concepts to show.')}</div>}
+        {!fittingCount && <div className="card concept-placeholder">{failureFeedback ?? (draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating concepts…' : 'No fitting concepts to show.')}</div>}
+        {choices.length > 1 && <div className="segmented concept-picker" role="group" aria-label="Choose a concept">
+          {choices.map(({ option, concept: choice }) => <button type="button" key={option.id}
+            aria-pressed={(concept?.id ?? active) === option.id} onClick={() => showConcept(option.id)}>
+            {option.name}{!choice && <span className="concept-unavailable">{tallerStudy?.status === 'no-fit' ? 'No fit' : 'Unavailable'}</span>}
+          </button>)}
+        </div>}
+        {choices.length > 0 && <div className="concept-grid">
+          {choices.map(({ option, concept: choice }) => <ConceptPanel key={option.id} option={option} concept={choice}
+            reason={tallerStudy?.message} active={(concept?.id ?? active) === option.id}
+            needsSiteReview={needsParcelReview || hasRoadContinuationReview(choice)} onSelect={() => showConcept(option.id)} />)}
+        </div>}
       </section>
 
       <section id="sources" className="sources-section panel-section" aria-labelledby="sources-title" tabIndex={-1}>
@@ -664,7 +693,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         </div>
         <div id="study-scope" className="study-scope">
           <h3>Modeled residential study scope</h3>
-          <p>The app studies low-rise apartments below 23 m and 2,000 m² gross floor area, with a 1,000 m² cap at 15 m and higher. It models detached houses up to two storeys, 8 m and 300 m². Each example also needs connected ground within the setback and height outline after allowing for paving.</p>
+          <p>Courtyard Wing and Garden Bar study compact apartments below 2,000 m², with a 1,000 m² cap at 15 m and higher, and detached houses up to two storeys, 8 m and 300 m². Taller Condo studies one block below 23 m and 10,000 m², with surface parking. Its eight-storey target uses the filed roof-deck height.</p>
         </div>
       </section>
       </div>
