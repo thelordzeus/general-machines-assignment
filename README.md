@@ -2,7 +2,9 @@
 
 A Next.js zoning and massing study for The Excel Ladprao–Sutthisan, deed 3128 in Yo.7-10. The site can be edited in plan or inspected in 3D. The same plot and frontage drive the Courtyard Wing, Taller Condo and Garden Bar studies.
 
-The app reports the 5:1 FAR budget separately from the study mass and leaves the full regulatory allowance unresolved. Taller Condo targets eight storeys in one low-rise block with accessible surface parking. Fire and structural design, the unit schedule and survey evidence remain review items.
+The options appear in the order Courtyard Wing, Taller Condo, Garden Bar. Courtyard Wing remains the default three-storey apartment study, and the two compact concepts retain their existing layouts and default results. Taller Condo targets eight storeys at 22.95 m in one low-rise block with surface parking, with five-to-seven-storey alternatives when the target does not fit. It stays below 23 m and 10,000 m² per block, and its card remains selectable when no layout is found.
+
+The app reports the 5:1 FAR budget separately from each alternative's study mass and leaves the full regulatory allowance unresolved. Building classification uses each block's gross area and height; scheme FAR uses the combined FAR-counted area. Taller Condo models the parking minimum calculated from gross floor area. The final unit schedule, vehicle turning, surveyed driveway and road geometry, fire and structural design, and project approvals remain review items. The filed two-block area fixture verifies arithmetic and classification, rather than reproducing those buildings as a generated concept.
 
 ```sh
 npm ci

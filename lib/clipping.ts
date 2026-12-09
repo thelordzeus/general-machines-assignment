@@ -4,7 +4,7 @@ import { areaOf, ringRegion, signedArea } from './geometry';
 import type { Region, Ring } from './types';
 
 // A 0.1 mm grid keeps coincident vertices and edges consistent through boolean operations.
-const grid = 10_000;
+export const grid = 10_000;
 export const areaTolerance = 0.005;
 
 function paths(region: Region): Paths {

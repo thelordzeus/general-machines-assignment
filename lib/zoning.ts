@@ -6,7 +6,7 @@ import {
 } from './condo-rules';
 import { envelopeRules, footprintRuleIds, formatStudyHeight } from './envelope-rules';
 import {
-  aisleWidth, designs, filedParking, fitCondoPlate, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayouts, surfaceBayUpperBound,
+  aisleWidth, designs, filedParking, fitCondoPlate, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayoutSearch, surfaceBayUpperBound,
 } from './fitting';
 import type { ParkingLayout } from './fitting';
 import {
@@ -638,6 +638,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
   }
 
   const localPlot = ringRegion(localParcel);
+  const layoutsFor = parkingLayoutSearch(localPlot, localStreet);
   if (taller) {
     const classificationMinimum = largeBuildingAreaThreshold(buildingHeight);
     const minimumPlate = (classificationMinimum + 0.02) / storeys;
@@ -655,7 +656,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       const parkingPlate = bays * largeBuildingParkingAreaPerBay / storeys;
       const largestWithBays = Math.min(maximumPlate, parkingPlate);
       if (best && largestWithBays <= best.plateArea + 0.03) break;
-      for (const layout of parkingLayouts(localPlot, localStreet, bays)) {
+      for (const layout of layoutsFor(bays)) {
         if (!layout.lane) continue;
         foundAisle = true;
         const lane = bounds(layout.lane);
@@ -720,7 +721,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
         const units = perFloor * storeys;
         if (units >= 15 && roadWidth < 6) continue;
         if (areaOf(buildGround) < perFloor * 60) continue;
-        for (const layout of parkingLayouts(localPlot, localStreet, units)) {
+        for (const layout of layoutsFor(units)) {
           fit(layout, units);
           if (concepts.size === 2) break;
         }

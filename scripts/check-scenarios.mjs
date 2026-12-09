@@ -33,6 +33,9 @@ const mirroredCondoLots = [
   [[-8, 0], [8, 0], [8, -28], [20, -28], [20, -83], [-45, -83], [-45, -28], [-8, -28]],
 ];
 const notch = [[-42, 6], [42, 6], [42, 1], [25, 1], [25, -1], [42, -1], [42, -64], [-42, -64]];
+const notchedCondoLot = [[-10.5, 0], [10.5, 0], [10.5, -23], [3.5, -23], [3.5, -26], [10.5, -26], [10.5, -33], [-10.5, -33]];
+const complexCondoLot = [[-42, 0], [42, 0], ...Array.from({ length: 254 }, (_, i) =>
+  [42 - 84 * i / 253, -64 + 3 * Math.sin(i * 2.31)])];
 const brokenDrive = [[-42, 0], [42, 0], [42, -2], [25, -2], [25, -4], [42, -4], [42, -64], [-42, -64]];
 const narrowNeck = [[-10, 0], [10, 0], [10, -2], [2, -2], [2, -8], [20, -8], [20, -45], [-20, -45], [-20, -8], [-2, -8], [-2, -2], [-10, -2]];
 const precision = 10_000;
@@ -158,18 +161,54 @@ function verifyTallerCondo(result, input) {
   const [condo] = taller.concepts;
   const plot = [[input.parcel]];
   const footprint = [[condo.footprint]];
+  const mass = condo.allowance;
+  closeTo(taller.area, ringArea(input.parcel), 'Taller Condo preserves the input plot area');
+  assert.ok(Number.isInteger(condo.storeys) && condo.storeys >= 5 && condo.storeys <= 8);
+  assert.ok(condo.height < 23 && condo.floorArea > (condo.height >= 15 ? 1_000 : 2_000));
+  closeTo(condo.footprintArea, regionArea(footprint), 'Taller Condo floor plate matches its outline');
   closeTo(condo.floorArea, regionArea(footprint) * condo.storeys, 'Taller Condo floors reconcile to gross area');
   closeTo(condo.far, condo.floorArea / taller.area, 'Taller Condo scheme FAR');
   assert.ok(difference(footprint, taller.setbackRegion) < tolerance);
   assert.ok(difference(footprint, plot) < tolerance && overlap(footprint, condo.paving) < tolerance);
+  assert.ok(difference(condo.paving, plot) < tolerance, 'Taller Condo paving stays inside the plot');
   assert.ok(difference([[condo.accessLane]], plot) < tolerance);
+  assert.ok(difference([[condo.accessLane]], condo.paving) < tolerance, 'Taller Condo aisle is continuously paved');
   assert.ok(condo.parking.length >= Math.ceil(condo.floorArea / 120));
-  assert.ok(condo.parking.every((bay) => difference([[bay]], plot) < tolerance && Math.abs(ringArea(bay) - 12) < tolerance));
-  assert.ok(condo.openArea >= Math.max(taller.area * 0.3, condo.floorArea * 0.06, condo.footprintArea * 0.3) - tolerance);
-  assert.ok(condo.plantedArea >= condo.openArea * 0.5 - tolerance);
+  assert.ok(condo.parking.length < 15 || input.roadWidth >= 6);
+  for (const [index, bay] of condo.parking.entries()) {
+    assert.ok(difference([[bay]], plot) < tolerance && Math.abs(ringArea(bay) - 12) < tolerance);
+    assert.ok(difference([[bay]], condo.paving) < tolerance, 'Every Taller Condo bay is paved');
+    assert.ok(overlap([[bay]], [[condo.accessLane], ...condo.parking.slice(0, index).map((other) => [other])]) < tolerance,
+      'Taller Condo bays do not overlap the aisle or each other');
+  }
+  closeTo(condo.plantedArea, regionArea(condo.planting), 'Taller Condo planting matches its reported area');
+  closeTo(regionArea(mass.region), mass.footprintArea, 'Taller Condo allowance plate matches its outline');
+  closeTo(mass.floorArea, mass.footprintArea * condo.storeys, 'Taller Condo allowance floors reconcile');
+  closeTo(mass.height, condo.height, 'Taller Condo allowance uses the selected roof height');
+  assert.ok(difference(footprint, mass.region) < tolerance, 'Taller Condo stays inside its allowance');
+  assert.ok(difference(mass.region, taller.setbackRegion) < tolerance);
+  assert.ok(overlap(mass.region, condo.paving) < tolerance);
+  for (const [geometry, volume] of [[footprint, condo], [mass.region, mass]]) {
+    assert.ok(volume.floorArea <= taller.maxFloorArea + tolerance, 'Taller Condo stays within scheme FAR');
+    assert.ok(volume.floorArea <= taller.profileFloorArea + tolerance, 'Taller Condo stays below the extra-large study cap');
+    assert.ok(volume.footprintArea <= taller.openSpaceCoverageLimit + tolerance);
+    closeTo(volume.openArea, taller.area - regionArea(geometry), 'Taller Condo building and open areas reconcile');
+    assert.ok(volume.openArea >= Math.max(taller.area * 0.3, volume.floorArea * 0.06, volume.footprintArea * 0.3) - tolerance);
+    assert.ok(regionArea(volume.planting) >= volume.openArea * 0.5 - tolerance);
+    assert.ok(difference(volume.planting, plot) < tolerance);
+    assert.ok(overlap(volume.planting, [...geometry, ...condo.paving]) < tolerance);
+    const required = [taller.area * 0.3, volume.floorArea * 0.06, volume.footprintArea * 0.3];
+    assert.deepEqual(volume.openSpaceTests.map(({ id }) => id), ['lot', 'gfa', 'largest-floor']);
+    for (const [index, test] of volume.openSpaceTests.entries()) {
+      closeTo(test.requiredArea, required[index], `Taller Condo open-space ${test.id} calculation`);
+      assert.equal(test.governs, Math.max(...required) - required[index] <= 0.005);
+    }
+  }
+  const [nearX, nearY] = taller.road.near[0];
+  const [nx, ny] = taller.road.inward;
+  const across = condo.accessLane.map(([x, y]) => -(x - nearX) * ny + (y - nearY) * nx);
+  closeTo(Math.max(...across) - Math.min(...across), 6, 'Taller Condo retains a six-metre aisle');
   for (const [x, y] of condo.footprint) {
-    const [nearX, nearY] = taller.road.near[0];
-    const [nx, ny] = taller.road.inward;
     assert.ok(condo.height <= 2 * (input.roadWidth + (x - nearX) * nx + (y - nearY) * ny) + tolerance);
   }
   assert.ok(condo.checks.every(({ status }) => status !== 'fail'));
@@ -693,6 +732,26 @@ await scenario('Taller Condo refits a redrawn L without moving the original site
     assert.notDeepEqual(condo.footprint, filedRules.tallerCondo.concepts[0].footprint);
     assert.equal(result.concepts.length, 2);
   });
+
+for (const [name, parcel] of [
+  ['Taller Condo finds eight storeys on the 21 by 33 m notched parcel', notchedCondoLot],
+  ['Taller Condo finds eight storeys on the reflected notched parcel', notchedCondoLot.map(([x, y]) => [-x, y])],
+]) {
+  await scenario(name, parcel, {}, (result, input) => {
+    const condo = verifyFlagLotFrontage(result, input);
+    assert.equal(condo.storeys, 8);
+    closeTo(condo.height, 22.95, 'Notched parcel reaches the target roof height');
+    assert.ok(condo.floorArea >= 1_079.76 - tolerance, 'The search recovers at least the independently verified feasible area');
+    assert.ok(condo.parking.length >= 9);
+  });
+}
+
+await scenario('Supported 256-corner parcel recalculates all three alternatives', complexCondoLot, {}, (result, input) => {
+  assert.equal(input.parcel.length, 256);
+  verifyFits(result, input);
+  const condo = verifyFlagLotFrontage(result, input);
+  assert.equal(condo.storeys, 8);
+});
 
 for (const [index, parcel] of mirroredCondoLots.entries()) {
   const restored = await scenario(`Taller Condo finds the previously missed layout on flag lot ${index + 1}`, parcel, {}, verifyFlagLotFrontage);

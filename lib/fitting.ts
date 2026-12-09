@@ -1,4 +1,4 @@
-import { combine, contains, subtract } from './clipping';
+import { combine, contains, grid } from './clipping';
 import { bounds, edges, rectangle, ringRegion, signedArea } from './geometry';
 import type { Concept, Region, Ring } from './types';
 
@@ -51,19 +51,59 @@ export function filedParking(design: Design, units: number): ParkingLayout {
 
 type DepthRange = [start: number, end: number];
 
-// A strip is usable only at depths where its entire width lies inside the plot.
-// Project the pieces outside the plot onto the depth axis to find the gaps.
+// At any depth crossed by a boundary inside the strip, some of its width is
+// outside the plot. Between those projected intervals the whole strip has one
+// inside/outside state. Yielded aisles and rows are still clipped to certify them.
 function clearDepths(plot: Region, left: number, right: number, start: number, end: number): DepthRange[] {
   if (end <= start) return [];
-  const strip = ringRegion(rectangle(left, start, right, end));
-  const blocked = subtract(strip, plot).map(([shell]) => bounds(shell)).sort((a, b) => a.bottom - b.bottom);
+  const snap = (value: number) => Math.round(value * grid) / grid;
+  const sides = plot.flatMap((polygon) => polygon.flatMap((ring) => edges(ring.map(([x, y]) => [snap(x), snap(y)]))));
+  left = snap(left);
+  right = snap(right);
+  const blocked: DepthRange[] = [];
+  for (const [a, b] of sides) {
+    const dx = b[0] - a[0];
+    let from = 0;
+    let to = 1;
+    if (dx === 0) {
+      if (a[0] <= left || a[0] >= right) continue;
+    } else {
+      const first = (left - a[0]) / dx;
+      const last = (right - a[0]) / dx;
+      from = Math.max(0, Math.min(first, last));
+      to = Math.min(1, Math.max(first, last));
+      if (from >= to) continue;
+    }
+    const y0 = snap(a[1] + from * (b[1] - a[1]));
+    const y1 = snap(a[1] + to * (b[1] - a[1]));
+    const bottom = Math.max(start, Math.min(y0, y1));
+    const top = Math.min(end, Math.max(y0, y1));
+    if (top >= bottom) blocked.push([bottom, top]);
+  }
+  blocked.sort((a, b) => a[0] - b[0]);
+
+  function inside(depth: number) {
+    const x = (left + right) / 2;
+    let filled = false;
+    for (const [a, b] of sides) {
+      if ((a[1] > depth) !== (b[1] > depth)
+        && x < a[0] + (b[0] - a[0]) * (depth - a[1]) / (b[1] - a[1])) filled = !filled;
+    }
+    return filled;
+  }
+
   const clear: DepthRange[] = [];
+  function append(from: number, to: number) {
+    const previous = clear.at(-1);
+    if (previous && previous[1] === from) previous[1] = to;
+    else clear.push([from, to]);
+  }
   let cursor = start;
-  for (const { bottom, top } of blocked) {
-    if (bottom > cursor) clear.push([cursor, Math.min(bottom, end)]);
+  for (const [bottom, top] of blocked) {
+    if (bottom > cursor && inside((cursor + bottom) / 2)) append(cursor, bottom);
     cursor = Math.max(cursor, top);
   }
-  if (cursor < end) clear.push([cursor, end]);
+  if (cursor < end && inside((cursor + end) / 2)) append(cursor, end);
   return clear;
 }
 
@@ -90,9 +130,9 @@ export function parkingAisle(opening: Ring, end: number): Ring {
 
 // Coordinates in this function run along the frontage and inward from it. Every
 // slot shares an edge with one uninterrupted aisle beginning at the drawn edge.
-export function* parkingLayouts(plot: Region, street: Ring, units: number): Generator<ParkingLayout> {
+export function parkingLayoutSearch(plot: Region, street: Ring): (units: number) => Generator<ParkingLayout> {
   const width = street[street.length - 1][0] - aisleWidth;
-  if (width < -depthTolerance) return;
+  if (width < -depthTolerance) return function* () {};
   const end = Math.max(0, width);
   const slices = Math.min(30, Math.max(1, Math.ceil(end / 1.8)));
   const offsets = Array.from({ length: slices + 1 }, (_, index) => index * end / slices);
@@ -102,44 +142,62 @@ export function* parkingLayouts(plot: Region, street: Ring, units: number): Gene
   // Try parcel-aligned aisle edges as well as regularly spaced offsets. A
   // narrow, offset passage can fall between the regular samples.
   const alignedOffsets = vertices.flatMap(([x]) => [x, x - aisleWidth]).filter((x) => x > 0 && x < end);
-  // Prefer single rows, then try splits from most to least balanced.
-  const splitCounts = Array.from({ length: units - 1 }, (_, index) => index + 1);
-  splitCounts.sort((a, b) => Math.abs(units - 2 * a) - Math.abs(units - 2 * b) || b - a);
-  const leftCounts = [units, 0, ...splitCounts];
+  const profiles = new Map<number, { opening: Ring; left: DepthRange[]; right: DepthRange[] } | null>();
 
-  for (const x of new Set([...offsets, ...alignedOffsets])) {
-    const opening = frontageOpening(street, x, x + aisleWidth);
-    const entryDepth = Math.max(...opening.map(([, depth]) => depth));
-    const [entry] = clearDepths(plot, x, x + aisleWidth, entryDepth, lotDepth);
-    if (!entry || entry[0] > entryDepth + depthTolerance) continue;
-    const lastBay = entry[1] - aisleEndClearance;
-    const leftClear = clearDepths(plot, x - bayDepth, x, initialBayDepth, lastBay);
-    const rightClear = clearDepths(plot, x + aisleWidth, x + aisleWidth + bayDepth, initialBayDepth, lastBay);
+  return function* (units) {
+    // Prefer single rows, then try splits from most to least balanced.
+    const splitCounts = Array.from({ length: units - 1 }, (_, index) => index + 1);
+    splitCounts.sort((a, b) => Math.abs(units - 2 * a) - Math.abs(units - 2 * b) || b - a);
+    const leftCounts = [units, 0, ...splitCounts];
 
-    for (const left of leftCounts) {
-      const right = units - left;
-      const leftStart = rowStart(leftClear, left);
-      const rightStart = rowStart(rightClear, right);
-      if (leftStart === undefined || rightStart === undefined) continue;
-      const lastStall = Math.max(leftStart + left * bayWidth, rightStart + right * bayWidth);
-      const lane = parkingAisle(opening, lastStall + aisleEndClearance);
-      if (!contains(plot, lane)) continue;
-      const rows = [[left, x - bayDepth, leftStart], [right, x + aisleWidth, rightStart]];
-      const bays: Ring[] = [];
-      const paving = [lane];
-      for (const [count, start, bayStart] of rows) {
-        if (!count) continue;
-        const row = rectangle(start, bayStart, start + bayDepth, bayStart + count * bayWidth);
-        if (!contains(plot, row)) continue;
-        paving.push(row);
-        for (let i = 0; i < count; i++) {
-          const depth = bayStart + i * bayWidth;
-          bays.push(rectangle(start, depth, start + bayDepth, depth + bayWidth));
+    for (const x of new Set([...offsets, ...alignedOffsets])) {
+      if (!profiles.has(x)) {
+        const opening = frontageOpening(street, x, x + aisleWidth);
+        const entryDepth = Math.max(...opening.map(([, depth]) => depth));
+        const [entry] = clearDepths(plot, x, x + aisleWidth, entryDepth, lotDepth);
+        if (!entry || entry[0] > entryDepth + depthTolerance) {
+          profiles.set(x, null);
+        } else {
+          const lastBay = entry[1] - aisleEndClearance;
+          profiles.set(x, { opening,
+            left: clearDepths(plot, x - bayDepth, x, initialBayDepth, lastBay),
+            right: clearDepths(plot, x + aisleWidth, x + aisleWidth + bayDepth, initialBayDepth, lastBay),
+          });
         }
       }
-      if (bays.length === units) yield { lane, bays, paving: combine(paving.map(ringRegion)) };
+      const profile = profiles.get(x);
+      if (!profile) continue;
+      const { opening, left: leftClear, right: rightClear } = profile;
+
+      for (const left of leftCounts) {
+        const right = units - left;
+        const leftStart = rowStart(leftClear, left);
+        const rightStart = rowStart(rightClear, right);
+        if (leftStart === undefined || rightStart === undefined) continue;
+        const lastStall = Math.max(leftStart + left * bayWidth, rightStart + right * bayWidth);
+        const lane = parkingAisle(opening, lastStall + aisleEndClearance);
+        if (!contains(plot, lane)) continue;
+        const rows = [[left, x - bayDepth, leftStart], [right, x + aisleWidth, rightStart]];
+        const bays: Ring[] = [];
+        const paving = [lane];
+        for (const [count, start, bayStart] of rows) {
+          if (!count) continue;
+          const row = rectangle(start, bayStart, start + bayDepth, bayStart + count * bayWidth);
+          if (!contains(plot, row)) continue;
+          paving.push(row);
+          for (let i = 0; i < count; i++) {
+            const depth = bayStart + i * bayWidth;
+            bays.push(rectangle(start, depth, start + bayDepth, depth + bayWidth));
+          }
+        }
+        if (bays.length === units) yield { lane, bays, paving: combine(paving.map(ringRegion)) };
+      }
     }
-  }
+  };
+}
+
+export function* parkingLayouts(plot: Region, street: Ring, units: number): Generator<ParkingLayout> {
+  yield* parkingLayoutSearch(plot, street)(units);
 }
 
 type Box = ReturnType<typeof bounds>;
