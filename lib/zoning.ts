@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import contextJSON from '@/data/site-context.json';
-import { areaTolerance, combine, contains, expand, intersect, subtract } from './clipping';
+import { areaTolerance, combine, contains, expand, intersect, subtract, subtractPlanting } from './clipping';
 import {
   classifyScheme, condoTarget, extraLargeFloorArea, highRiseHeight, largeBuildingAreaThreshold, largeBuildingParkingAreaPerBay, parkingBayMinimum,
 } from './condo-rules';
@@ -67,6 +67,10 @@ function check(id: string, label: string, pass: boolean, value: string, requirem
 
 function review(id: string, label: string, value: string, requirement: string, source: string): Check {
   return { id, label, status: 'review', value, requirement, source };
+}
+
+function reviewMappedWater(item: Check, value: string, requirement: string): Check {
+  return { ...item, status: item.status === 'pass' ? 'review' : item.status, value, requirement: `${item.requirement} ${requirement}` };
 }
 
 type CondoFrontage =
@@ -423,9 +427,19 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     return { plane: planeThrough(Math.max(top, depth)), clearance: [[...point, buildingHeight], [...point, heightAt(depth)]] };
   }
 
+  function mappedWaterArea(region: Region) {
+    return areaOf(intersect(region, waterOverlap));
+  }
+
+  function plantingGround(open: Region, paving: Region) {
+    const unpaved = subtractPlanting(open, paving);
+    const dry = mappedWaterArea(unpaved) > 0 ? subtractPlanting(open, [...paving, ...context.water]) : unpaved;
+    return { dry, unpavedArea: areaOf(unpaved) };
+  }
+
   function candidate(
     design: Pick<Concept, 'id' | 'name' | 'description'>, footprint: Ring, layout: ParkingLayout,
-    units: number, condoAccess?: CondoFrontage,
+    units: Concept['units'], condoAccess?: CondoFrontage,
   ): Concept | null {
     const building = ringRegion(footprint);
     const footprintArea = Math.abs(signedArea(footprint));
@@ -438,12 +452,15 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const pavementConflict = areaOf(intersect(layout.paving, building));
     if (areaOf(subtract(layout.paving, plot)) > areaTolerance || pavementConflict > areaTolerance) return null;
     const open = subtract(plot, building);
-    const planting = subtract(open, layout.paving);
+    const { dry: planting, unpavedArea } = plantingGround(open, layout.paving);
     const openArea = areaOf(open);
     const plantedArea = areaOf(planting);
+    const plantingWater = unpavedArea - plantedArea;
     const minimumOpen = minimumOpenArea(plotArea, footprintArea, storeys);
     const conceptOpenSpaceTests = openSpaceTests(plotArea, footprintArea, storeys);
     const roofLimit = heightAt(frontDistance);
+    const plantCheck = check('plant', 'Permeable planting', above(unpavedArea, 0.5 * openArea), area(plantedArea),
+      `At least 50% of provided open space (${area(0.5 * openArea)}).`, sources.planningRatios);
 
     const checks: Check[] = [
       check('zone', 'Yo.7-10 coverage', true, 'Inside mapped zone', 'The outline is inside the BMA zone polygon.', sources.zoning),
@@ -461,7 +478,8 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       { ...check('open', 'Qualifying open space', above(openArea, minimumOpen), area(openArea),
         `At least ${area(minimumOpen)}: ${conceptOpenSpaceTests.map((test) => `${test.label} = ${area(test.requiredArea)}${test.governs ? ' (governs)' : ''}`).join('; ')}.`, sources.openSpaceLaw),
       sources: conceptOpenSpaceTests.map((test) => test.source) },
-      check('plant', 'Permeable planting', above(plantedArea, 0.5 * openArea), area(plantedArea), `At least 50% of provided open space (${area(0.5 * openArea)}).`, sources.planningRatios),
+      plantingWater > areaTolerance ? reviewMappedWater(plantCheck, `${area(plantedArea)} dry · ${area(plantingWater)} mapped water excluded`,
+        'Verify the surveyed water boundary and the available permeable ground.') : plantCheck,
       { ...check('front', 'Street setback', above(frontDistance, frontSetback), metres(frontDistance),
         `At least ${metres(frontSetback)} inside the modeled frontage, applying the street-width tier${allAround > 0 ? ` and ${metres(allAround)} all-around clearance` : ''}.`, sources.nationalStreetLaw),
       sources: streetSources },
@@ -490,15 +508,24 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
             && stall.bottom >= lane.bottom - epsilon && stall.top <= lane.top + epsilon;
         });
       const areaMinimum = parkingBayMinimum(true, floorArea, 0);
+      const parking = units === null
+        ? check('parking', 'Parking provision · gross-area minimum', parkingCount >= areaMinimum,
+          `${parkingCount} bays provided · ${areaMinimum} by area`,
+          'One 2.4 × 5 m bay per 120 m² of gross area, rounded up. The unit schedule can require more.', sources.parkingCountLaw)
+        : check('parking', 'Parking provision', parkingCount === units && above(floorArea, units * 60),
+          `${parkingCount} bays, ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw);
+      const wetBays = waterOverlap.length ? layout.bays.map((bay) => mappedWaterArea(ringRegion(bay))).filter((size) => size > areaTolerance) : [];
+      const parkingWater = wetBays.reduce((total, size) => total + size, 0);
+      const access = check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (parkingCount < 15 || roadWidth >= 6),
+        `${metres(width)} aisle, ${metres(roadWidth)} road`,
+        'Continuous 6 m lane from frontage to each bay. At 15+ bays, frontage width must also be at least 6 m. See the separate public-road continuation check.', sources.parkingCountLaw);
+      const aisleWater = mappedWaterArea(ringRegion(layout.lane));
       checks.push(
-        taller
-          ? check('parking', 'Parking provision · gross-area minimum', parkingCount >= areaMinimum,
-            `${parkingCount} bays provided · ${areaMinimum} by area`,
-            'One 2.4 × 5 m bay per 120 m² of gross area, rounded up. The unit schedule can require more.', sources.parkingCountLaw)
-          : check('parking', 'Parking provision', parkingCount === units && above(floorArea, units * 60),
-            `${parkingCount} bays, ${units} units`, 'One 2.4 × 5 m bay per modeled unit of at least 60 m².', sources.parkingLaw),
-        check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (parkingCount < 15 || roadWidth >= 6),
-          `${metres(width)} aisle, ${metres(roadWidth)} road`, 'Continuous 6 m lane from frontage to each bay. At 15+ bays, frontage width must also be at least 6 m; the public-road continuation is checked separately.', sources.accessLaw),
+        wetBays.length ? reviewMappedWater(parking,
+          `${parkingCount - wetBays.length} of ${parkingCount} modeled bays on dry ground · ${area(parkingWater)} overlaps mapped water`,
+          `Confirm the surveyed water boundary and how the required ${units ?? areaMinimum} bays will be provided.`) : parking,
+        aisleWater > areaTolerance ? reviewMappedWater(access, `${access.value} · ${area(aisleWater)} of aisle overlaps mapped water`,
+          'Verify the surveyed water boundary and a dry aisle or approved crossing.') : access,
         {
           ...review('junction-clearance', 'Driveway junction clearance', junctionValue,
             `Keep the driveway centreline outside the public junction and at least ${junctionClearance} m from the start of the curb curve or corner. The BMA centreline distance is approximate. Survey the actual curb point and confirm clearance.`, sources.accessLaw),
@@ -507,12 +534,22 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
             { label: 'BMA mapped road centrelines', href: sources.basemap },
           ],
         },
+        {
+          ...review('bridge-approach', 'Bridge approach clearance', 'Bridge approach unverified',
+            'Where §91 applies, keep the driveway centreline off the bridge approach and at least 50 m from its end. Survey the approach end and slope and confirm whether an exception applies.', sources.accessLaw),
+          sources: [{ label: 'Bangkok ordinance §91', href: sources.accessLaw }],
+        },
       );
-      if (parkingCount >= 15) {
+      const continuationRequired = parkingCount >= 15;
+      if (continuationRequired || units === null) {
+        const continuationDocumented = continuationRequired && roadFiled;
         checks.push({
-          id: 'road-continuation', label: 'Public-road continuation', status: roadFiled ? 'pass' : 'review',
-          value: roadFiled ? 'Filed 6–8 m route to 30 m Lat Phrao Road' : 'Scenario route unverified',
-          requirement: 'At 15+ bays, the public access road must be at least 6 m wide and continue to a wider public road. The 2018 district letter supports the filed frontage and route; edited plots, frontages or widths need separate evidence.',
+          id: 'road-continuation', label: 'Public-road continuation', status: continuationDocumented ? 'pass' : 'review',
+          value: continuationRequired ? continuationDocumented ? 'Filed 6–8 m route to 30 m Lat Phrao Road' : 'Scenario route unverified'
+            : `Conditional on the final parking schedule · ${metres(roadWidth)} frontage`,
+          requirement: continuationRequired
+            ? 'At 15+ bays, the public access road must be at least 6 m wide and continue to a wider public road. The 2018 district letter supports the filed frontage and route. Edited plots, frontages or widths need separate evidence.'
+            : `If the final unit schedule requires 15 or more bays, the continuous public approach must be at least 6 m wide and lead to a wider public road.${roadWidth < 6 ? ' The modeled frontage falls short of that width.' : ''}`,
           source: sources.accessLaw, sources: [
             { label: 'Bangkok ordinance §90', href: sources.accessLaw },
             { label: 'District route and road-width letter', href: sources.road },
@@ -523,7 +560,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     if ((apartments && !layout.lane) || checks.some(({ status }) => status === 'fail')) return null;
 
     if (siteReview.waterNearby) {
-      const footprintWater = areaOf(intersect(building, siteReview.waterOverlap));
+      const footprintWater = mappedWaterArea(building);
       const footprintWaterDistance = regionClearance(building, context.water);
       checks.push({
         id: 'water-overlap', label: 'Water boundary and setback', status: 'review',
@@ -564,8 +601,8 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     // invalidate the street-facing façade, front court or bay count.
     const allocated = taller ? building : growEnvelope(building, available, cap.area);
     const allocatedArea = areaOf(allocated);
-    const reservedOpen = subtract(plot, allocated);
-    const plantable = subtract(reservedOpen, layout.paving);
+    const reservedOpen = taller ? open : subtract(plot, allocated);
+    const plantable = taller ? planting : plantingGround(reservedOpen, layout.paving).dry;
     const allowedOpenArea = areaOf(reservedOpen);
     const minimumPlantedArea = allowedOpenArea * 0.5;
     const budgetLimits = cap.governs.map((id) => id === 'layout' && parkingLimit <= connectedArea + areaTolerance
@@ -676,7 +713,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       }
     }
 
-    const placed = best && candidate(condoDesign, best.footprint.map(toWorld), toWorldLayout(best.layout), 0, best.access);
+    const placed = best && candidate(condoDesign, best.footprint.map(toWorld), toWorldLayout(best.layout), null, best.access);
     if (!placed) {
       const message = minimumBays >= 15 && roadWidth < 6
         ? 'The modeled road is below 6 m. The required parking count needs a 6 m public approach to a wider road.'

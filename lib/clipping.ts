@@ -7,31 +7,28 @@ import type { Region, Ring } from './types';
 export const grid = 10_000;
 export const areaTolerance = 0.005;
 
-function paths(region: Region): Paths {
+function paths(region: Region, scale = grid): Paths {
   return region.flatMap((polygon) => polygon.map((ring, index) => {
-    const path = ring.map(([x, y]) => ({ X: Math.round(x * grid), Y: Math.round(y * grid) }));
+    const path = ring.map(([x, y]) => ({ X: Math.round(x * scale), Y: Math.round(y * scale) }));
     return (signedArea(ring) > 0) === (index === 0) ? path : path.reverse();
   }));
 }
 
-function ring(path: Path): Ring {
-  return path.map(({ X, Y }) => [X / grid, Y / grid]);
-}
-
-function region(tree: PolyTree): Region {
+function region(tree: PolyTree, scale = grid): Region {
+  const ring = (path: Path): Ring => path.map(({ X, Y }) => [X / scale, Y / scale]);
   return JS.PolyTreeToExPolygons(tree).map(({ outer, holes }) => [ring(outer), ...holes.map(ring)]);
 }
 
-function clip(operation: ClipType, subject: Region, mask: Region = []): Region {
+function clip(operation: ClipType, subject: Region, mask: Region = [], scale = grid): Region {
   const engine = new Clipper();
   engine.StrictlySimple = true;
-  if (!engine.AddPaths(paths(subject), PolyType.ptSubject, true)) return [];
-  if (mask.length) engine.AddPaths(paths(mask), PolyType.ptClip, true);
+  if (!engine.AddPaths(paths(subject, scale), PolyType.ptSubject, true)) return [];
+  if (mask.length) engine.AddPaths(paths(mask, scale), PolyType.ptClip, true);
   const solution = new PolyTree();
   if (!engine.Execute(operation, solution, PolyFillType.pftNonZero, PolyFillType.pftNonZero)) {
     throw new Error('Polygon clipping did not finish');
   }
-  return region(solution);
+  return region(solution, scale);
 }
 
 export function intersect(a: Region, b: Region): Region {
@@ -40,6 +37,18 @@ export function intersect(a: Region, b: Region): Region {
 
 export function subtract(a: Region, b: Region): Region {
   return a.length && b.length ? clip(ClipType.ctDifference, a, b) : a;
+}
+
+export function subtractPlanting(ground: Region, occupied: Region): Region {
+  const planting = subtract(ground, occupied);
+  const holeOutsideShell = planting.some((polygon) => {
+    if (polygon.length < 2) return false;
+    const [shell, ...holes] = paths([polygon]);
+    return holes.some((hole) => hole.some((point) => Clipper.PointInPolygon(point, shell) === 0));
+  });
+  // Rounding an angled entrance can turn its cutout into a hole that crosses
+  // the plot edge. Reclip from the input geometry on a finer grid in that case.
+  return holeOutsideShell ? clip(ClipType.ctDifference, ground, occupied, grid * 1_000) : planting;
 }
 
 export function combine(regions: Region[]): Region {

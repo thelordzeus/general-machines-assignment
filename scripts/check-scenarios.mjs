@@ -13,6 +13,8 @@ const angle = 12.7 * Math.PI / 180;
 const roundedDiagonal = ([x, y]) => [x * Math.cos(angle) - (y + 32) * Math.sin(angle),
   x * Math.sin(angle) + (y + 32) * Math.cos(angle) - 32].map((value) => Math.round(value * 100) / 100);
 const diagonal = rectangle.map(roundedDiagonal);
+const wetParcel = [[-52, -65], [3, -65], [3, -115], [-52, -115]];
+const roundedPlantingLot = [[-48.01, -10.02], [33.94, 8.45], [48.01, -53.98], [-33.94, -72.45]];
 const splitDiagonal = splitFrontage.map(roundedDiagonal);
 const diagonalBend = [[-42, 0], [-38, 0], [-34, -0.12], [42, -2.4], [42, -64], [-42, -64]].map(roundedDiagonal);
 const narrowEntrance = [[-4, 0], [4, 0], [4, -10], [42, -10], [42, -58], [-42, -58], [-42, -10], [-4, -10]];
@@ -67,6 +69,20 @@ const difference = (a, b) => clippedArea(a, b, clipping.ClipType.ctDifference);
 const overlap = (a, b) => clippedArea(a, b, clipping.ClipType.ctIntersection);
 const closeTo = (value, expected, message) => assert.ok(Math.abs(value - expected) < tolerance, `${message}: ${value} vs ${expected}`);
 
+function verifyPlantingRings(region) {
+  const orientation = ([ax, ay], [bx, by], [x, y]) => (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+  const opposite = (a, b) => a > 1e-9 && b < -1e-9 || b > 1e-9 && a < -1e-9;
+  for (const polygon of region) {
+    const sides = polygon.flatMap((ring) => ring.map((point, index) => [point, ring[(index + 1) % ring.length]]));
+    for (const [i, [a, b]] of sides.entries()) {
+      for (const [c, d] of sides.slice(i + 1)) {
+        assert.ok(!(opposite(orientation(a, b, c), orientation(a, b, d)) && opposite(orientation(c, d, a), orientation(c, d, b))),
+          'Planting edges do not cross within or between rings');
+      }
+    }
+  }
+}
+
 function distanceToSegment([x, y], [ax, ay], [bx, by]) {
   const dx = bx - ax;
   const dy = by - ay;
@@ -111,7 +127,10 @@ function verifyFits(result, input, expectedDesigns = ['courtyard', 'garden']) {
     assert.ok(mass.floorArea <= result.profileFloorArea + tolerance);
     assert.ok(mass.footprintArea <= result.openSpaceCoverageLimit + tolerance);
     assert.ok(mass.openArea >= Math.max(result.area * 0.3, mass.floorArea * 0.06, mass.footprintArea * 0.3) - tolerance);
-    assert.ok(regionArea(mass.planting) >= mass.openArea * 0.5 - tolerance);
+    if (regionArea(mass.planting) < mass.openArea * 0.5 - tolerance) {
+      assert.ok(result.siteReview.waterOverlapArea > 0, 'A dry fit meets the planting minimum');
+      assert.match(concept.checks.find(({ id, status }) => id === 'plant' && status === 'review')?.value ?? '', /mapped water excluded/);
+    }
     assert.ok(overlap(mass.planting, [...mass.region, ...concept.paving]) < tolerance);
     assert.ok(Math.abs(result.area - mass.footprintArea - mass.openArea) < tolerance);
     assert.ok(concept.checks.some(({ id, status }) => id === 'survey' && status === 'review'));
@@ -194,7 +213,10 @@ function verifyTallerCondo(result, input) {
     assert.ok(volume.footprintArea <= taller.openSpaceCoverageLimit + tolerance);
     closeTo(volume.openArea, taller.area - regionArea(geometry), 'Taller Condo building and open areas reconcile');
     assert.ok(volume.openArea >= Math.max(taller.area * 0.3, volume.floorArea * 0.06, volume.footprintArea * 0.3) - tolerance);
-    assert.ok(regionArea(volume.planting) >= volume.openArea * 0.5 - tolerance);
+    if (regionArea(volume.planting) < volume.openArea * 0.5 - tolerance) {
+      assert.ok(taller.siteReview.waterOverlapArea > 0, 'A dry fit meets the planting minimum');
+      assert.match(condo.checks.find(({ id, status }) => id === 'plant' && status === 'review')?.value ?? '', /mapped water excluded/);
+    }
     assert.ok(difference(volume.planting, plot) < tolerance);
     assert.ok(overlap(volume.planting, [...geometry, ...condo.paving]) < tolerance);
     const required = [taller.area * 0.3, volume.floorArea * 0.06, volume.footprintArea * 0.3];
@@ -468,14 +490,58 @@ await scenario('House with no area after setbacks', houseParcel(3, 12), houseInp
   assert.equal(result.explanation.geometricArea, 0);
 });
 
-await scenario('Mapped water overlap requires review', [[-52, -65], [3, -65], [3, -115], [-52, -115]],
+await scenario('Mapped water overlap requires review', wetParcel,
   { use: 'house', storeys: 2, floorHeight: 3.3 }, (result, input) => {
     verifyFits(result, input);
     assert.equal(result.siteReview.mapCoverage, 'complete');
     assert.ok(Math.abs(result.siteReview.waterOverlapArea - 1_795.96) < tolerance);
     assert.ok(Math.abs(regionArea(result.siteReview.waterOverlap) - result.siteReview.waterOverlapArea) < tolerance);
     assert.ok(result.concepts.every(({ checks }) => checks.some(({ id, status }) => id === 'water-overlap' && status === 'review')));
+    for (const concept of result.concepts) {
+      closeTo(concept.plantedArea, 954.04, 'House planting excludes mapped water');
+      assert.equal(concept.checks.find(({ id }) => id === 'plant').status, 'review');
+    }
   });
+
+await scenario('Mapped water crosses the Taller Condo footprint, bays, aisle and unpaved ground', wetParcel, {}, (result, input) => {
+  const condo = verifyTallerCondo(result, input);
+  const water = result.tallerCondo.siteReview.waterOverlap;
+  const bayOverlap = condo.parking.map((bay) => overlap([[bay]], water));
+  assert.equal(condo.parking.length, 36);
+  assert.equal(bayOverlap.filter((size) => size > tolerance).length, 24);
+  assert.equal(bayOverlap.filter((size) => 12 - size < tolerance).length, 17);
+  closeTo(bayOverlap.reduce((total, size) => total + size, 0), 212.29, 'Bay area on mapped water');
+  closeTo(overlap([[condo.footprint]], water), 532.10, 'Footprint area on mapped water');
+  closeTo(overlap([[condo.accessLane]], water), 192.42, 'Aisle area on mapped water');
+  closeTo(condo.openArea * 0.5, 1_105.02, 'Planting requirement before site verification');
+  closeTo(condo.plantedArea, 629.67, 'Planted area excludes mapped water');
+  for (const planting of [condo.planting, condo.allowance.planting, condo.explanation.examplePlanting]) {
+    assert.ok(overlap(planting, water) < 0.005, 'Mapped water never counts toward planting');
+  }
+  const checks = Object.fromEntries(condo.checks.map((check) => [check.id, check]));
+  for (const id of ['water-overlap', 'parking', 'access', 'plant']) assert.equal(checks[id].status, 'review', id);
+  assert.match(checks.parking.value, /12 of 36 modeled bays on dry ground.*212\.29 m²/);
+  assert.match(checks.access.value, /192\.42 m².*mapped water/);
+  assert.match(checks.plant.value, /629\.67 m² dry.*859\.16 m² mapped water excluded/);
+  assert.match(checks['water-overlap'].requirement, /legal boundary/);
+});
+
+for (const [name, parcel] of [
+  ['Rounded frontage cuts valid Taller Condo planting at the mapped pond', roundedPlantingLot],
+  ['Rounded frontage cuts valid Taller Condo planting on dry ground', roundedPlantingLot.map(([x, y]) => [x, y + 20])],
+]) {
+  await scenario(name, parcel, {}, (result, input) => {
+    const condo = verifyTallerCondo(result, input);
+    const water = result.tallerCondo.siteReview.waterOverlap;
+    closeTo(condo.floorArea, 5_759.76, 'Clipping preserves the rounded lot fit');
+    assert.equal(condo.parking.length, 48);
+    assert.ok(overlap(condo.paving, [[condo.footprint]]) < 0.005);
+    for (const planting of [condo.planting, condo.allowance.planting, condo.explanation.examplePlanting]) {
+      verifyPlantingRings(planting);
+      assert.ok(overlap(planting, water) < 0.005);
+    }
+  });
+}
 
 await scenario('Nearby water without overlap requires a boundary and setback review',
   [[-40, -57], [-10, -57], [-10, -69.7], [-40, -69.7]], house, (result, input) => {
@@ -661,8 +727,14 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
   assert.equal(condo.storeys, 8);
   assert.equal(condo.height, 22.95);
   assert.ok(condo.floorArea > 2_000);
+  closeTo(condo.plantedArea, 3_624.03, 'Filed planting area stays dry');
+  for (const id of ['parking', 'access', 'plant']) assert.equal(condo.checks.find((item) => item.id === id).status, 'pass');
   assert.equal(condo.checks.find(({ id }) => id === 'fire-alarm').status, 'review');
   assert.equal(condo.checks.find(({ id }) => id === 'road-continuation').status, 'pass');
+  const bridge = condo.checks.find(({ id }) => id === 'bridge-approach');
+  assert.equal(bridge?.status, 'review');
+  assert.match(bridge.requirement, /at least 50 m from its end/);
+  assert.ok(bridge.sources.some(({ label, href }) => label.includes('§91') && href.endsWith('#page=29')));
   for (const concept of result.concepts) {
     const explanation = concept.explanation;
     const rules = explanation.rules;
@@ -721,8 +793,13 @@ await scenario('Filed 8 m scenario moves both the clearance line and height-plan
 await scenario('Taller Condo below 6 m fits only a layout with fewer than 15 bays', filedDeed, { roadWidth: 5.9 }, (result, input) => {
   const condo = verifyTallerCondo(result, input);
   assert.ok(condo.floorArea > 1_000 && condo.floorArea <= 14 * 120);
-  assert.ok(condo.parking.length < 15);
-  assert.equal(condo.checks.some(({ id }) => id === 'road-continuation'), false);
+  assert.equal(condo.parking.length, 14);
+  assert.equal(condo.units, null);
+  assert.equal(condo.checks.find(({ id }) => id === 'access').status, 'pass');
+  const route = condo.checks.find(({ id }) => id === 'road-continuation');
+  assert.equal(route?.status, 'review');
+  assert.match(route.value, /Conditional.*5\.9 m/);
+  assert.match(route.requirement, /15 or more bays.*at least 6 m.*wider public road/);
 });
 
 await scenario('Taller Condo refits a redrawn L without moving the original site data',
@@ -774,6 +851,8 @@ await scenario('A driveway 5 m from a mapped junction needs survey review',
     assert.match(junction.requirement, /at least 20 m.*start of the curb curve or corner/);
     assert.ok(junction.sources.some(({ label, href }) => label.includes('§89') && href.endsWith('#page=29')));
     assert.equal(condo.checks.find(({ id }) => id === 'access').status, 'pass');
+    assert.equal(condo.checks.find(({ id }) => id === 'bridge-approach')?.status, 'review');
+    assert.equal(condo.checks.find(({ id }) => id === 'road-continuation').status, 'review');
     const opening = condo.accessLane.slice(0, -2);
     const entranceX = (opening[0][0] + opening.at(-1)[0]) / 2;
     const mappedDistance = Math.hypot(entranceX - 59.042, 3.55);
