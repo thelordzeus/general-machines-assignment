@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
+import { filedSubjectBuildings, withFiledBuildingHeights } from '@/lib/map-display';
 import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
 import { EnvelopeRulesPanel, OpenSpaceBreakdown } from './envelope-rules-panel';
@@ -136,6 +137,7 @@ const snapPoint = ([x, y]: Point): Point => [
 
 export function Studio({ context, initialEvaluation }: { context: SiteContext; initialEvaluation: Evaluation }) {
   const viewer = useRef<HTMLElement>(null);
+  const scene = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const mapShell = useRef<HTMLElement>(null);
   const mapTop = useRef<HTMLDivElement>(null);
@@ -175,7 +177,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     arrival.current.finish?.();
   }
   const panelOpen = !panelHidden && !exploring;
-  const city = neighborhood ?? context;
+  const mapContext = neighborhood ?? context;
+  const city = useMemo(() => withFiledBuildingHeights(mapContext), [mapContext]);
   const neighborhoodView = useMemo(() => {
     const { left, right, bottom, top } = bounds(city.coverage);
     return { center: [(left + right) / 2, (bottom + top) / 2] as Point, frame: [(right - left) * .92, (top - bottom) * .86] as Point };
@@ -372,6 +375,17 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     setSheetExpanded(false);
   }
 
+  function holdPlanBounds() {
+    const node = scene.current;
+    if (!node || planPadding[0] === 0) return;
+
+    // Hold the current edges while the handheld layout continues measuring the controls.
+    const { top, right, bottom, left } = getComputedStyle(node);
+    const previousInset = node.style.inset;
+    node.style.inset = `${top} ${right} ${bottom} ${left}`;
+    return () => { node.style.inset = previousInset; };
+  }
+
   function startDraw() {
     editPlot();
     setDraft([]);
@@ -431,7 +445,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   return <main className={`map-workspace${planPadding[0] > 0 ? ' handheld-plan' : ''}${planPadding[0] > 0 && sheetExpanded && mapInset[1] > 0 ? ' compact-plan' : ''}`} ref={mapShell} style={layoutStyle}
     onPointerDownCapture={stopArrival} onWheelCapture={stopArrival} onKeyDownCapture={stopArrival}>
     <section className="viewer" aria-label="Site model" tabIndex={-1} ref={viewer}>
-      <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>
+      <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`} ref={scene}>
         {view === '3d' ? <Scene3D context={city} neighborhoodReady={neighborhood !== undefined} arrival={arrival}
           scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
           showEnvelope={showEnvelope} showContext={showContext} exploring={exploring} needsSiteReview={needsSiteReview}
@@ -439,7 +453,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           cameraReset={cameraReset} zoom={cameraZoom} onZoom={setCameraZoom} onUnavailable={unavailable} /> :
           <PlanView context={city} zone={context.zone} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay} showEnvelope={showEnvelope} showContext={showContext}
             needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={planPadding[0] > 0 && !draft ? compactPlanFrame : frame} draft={draft} onPan={pan}
-            onSelectVertex={setVertex} onMoveVertex={moveVertex} onDrawPoint={drawPoint} />}
+            onSelectVertex={setVertex} onMoveVertex={moveVertex} onGestureStart={holdPlanBounds} onDrawPoint={drawPoint} />}
         {view === 'plan' && <div className="north-mark" aria-label="North up"><span>N</span><ArrowUp /></div>}
       </div>
 
@@ -458,6 +472,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <strong>Explore Wang Thonglang</strong>
           <span>{format.format(city.buildings.length)} mapped buildings · BMA 2025</span>
           <span>Solids: recorded heights. Outlines: height not recorded.</span>
+          <span>Buildings A and B · {filedSubjectBuildings.storeys} storeys · {fixed.format(filedSubjectBuildings.height)} m to the roof deck.{' '}
+            <a href={filedSubjectBuildings.source} target="_blank" rel="noreferrer">ONEP filing</a></span>
           {neighborhood === undefined && <span>Loading the wider neighborhood. Showing the smaller site extract.</span>}
           {neighborhood === null && <span>Wider neighborhood unavailable. Showing the smaller site extract and its reduced coverage.</span>}
         </div> : <div className={`viewer-status map-glass ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
@@ -541,6 +557,14 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         <div id="envelope" className="panel-section" tabIndex={-1}>
           {evaluation?.fullAllowance && <section className="allowance-disclosure" aria-label="Full regulatory allowance">
             <h3>Full regulatory allowance unresolved</h3><p>{evaluation.fullAllowance.explanation}</p>
+            {evaluation.explanation && evaluation.explanation.selectedHeight > 15 && <>
+              <p><strong>Special building permit review</strong></p>
+              <p>A measured height over 15 m meets the height criterion for a special building. Verify the proposed height and include the required calculation documents with the construction permit application if the class applies.</p>
+              <div className="rule-sources">
+                <a className="rule-source" href={sources.classificationLaw} target="_blank" rel="noreferrer">Bangkok ordinance §5(107)(c)<ArrowUpRight /></a>
+                <a className="rule-source" href={sources.buildingPermitLaw} target="_blank" rel="noreferrer">Bangkok ordinance §7<ArrowUpRight /></a>
+              </div>
+            </>}
           </section>}
           <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
             failureFeedback={failureFeedback} drawing={draft !== null}

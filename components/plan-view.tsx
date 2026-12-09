@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { frontageRun } from '@/lib/geometry';
@@ -57,12 +57,14 @@ interface Props {
   onPan: (point: Point) => void;
   onSelectVertex: (index: number) => void;
   onMoveVertex: (index: number, point: Point) => void;
+  onGestureStart: () => (() => void) | undefined;
   onDrawPoint: (point: Point) => void;
 }
 
-type Gesture =
-  | { id: number; corner: number; start: Point; offset: Point }
-  | { id: number; corner: null; start: Point; center: Point; moved: boolean };
+type Gesture = { id: number; releaseLayout?: () => void } & (
+  | { corner: number; offset: Point }
+  | { corner: null; start: Point; center: Point; moved: boolean }
+);
 
 const directions: Record<string, Point> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
@@ -70,7 +72,7 @@ const directions: Record<string, Point> = {
 
 export function PlanView({
   context, zone, scenario, evaluation, concept, overlay, showEnvelope, showContext, needsSiteReview, selectedVertex, zoom,
-  center, frame, draft, onPan, onSelectVertex, onMoveVertex, onDrawPoint,
+  center, frame, draft, onPan, onSelectVertex, onMoveVertex, onGestureStart, onDrawPoint,
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -83,6 +85,12 @@ export function PlanView({
   const allowance = showEnvelope ? concept?.allowance : null;
   const [[ax, ay], [bx, by]] = frontageRun(scenario.parcel, scenario.frontage).line;
 
+  const endGesture = useCallback(() => {
+    const active = gesture.current;
+    gesture.current = null;
+    active?.releaseLayout?.();
+  }, []);
+
   useLayoutEffect(() => {
     const node = svg.current;
     if (!node) return;
@@ -94,8 +102,11 @@ export function PlanView({
       setSize((previous) => previous[0] === width && previous[1] === height ? previous : [width, height]);
     });
     observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      observer.disconnect();
+      endGesture();
+    };
+  }, [endGesture]);
 
   function plotPoint(event: PointerEvent<SVGSVGElement>): Point | null {
     const matrix = svg.current?.getScreenCTM();
@@ -105,10 +116,11 @@ export function PlanView({
   }
 
   function start(event: PointerEvent<SVGSVGElement>) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary || event.button !== 0 || gesture.current) return;
     const point = plotPoint(event);
     if (!point) return;
     event.currentTarget.setPointerCapture(event.pointerId);
+    const gestureStart = { id: event.pointerId, releaseLayout: onGestureStart() };
     const start: Point = [event.clientX, event.clientY];
     if (!draft) {
       let corner = -1;
@@ -123,11 +135,11 @@ export function PlanView({
       if (corner >= 0) {
         onSelectVertex(corner);
         const [x, y] = scenario.parcel[corner];
-        gesture.current = { id: event.pointerId, corner, start, offset: [x - point[0], y - point[1]] };
+        gesture.current = { ...gestureStart, corner, offset: [x - point[0], y - point[1]] };
         return;
       }
     }
-    gesture.current = { id: event.pointerId, corner: null, start, center, moved: false };
+    gesture.current = { ...gestureStart, corner: null, start, center, moved: false };
   }
 
   function move(event: PointerEvent<SVGSVGElement>) {
@@ -149,11 +161,13 @@ export function PlanView({
   function finish(event: PointerEvent<SVGSVGElement>) {
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
-    gesture.current = null;
-    if (draft && active.corner === null && !active.moved) {
-      const point = plotPoint(event);
-      if (point) onDrawPoint(point);
-    }
+    const point = draft && active.corner === null && !active.moved ? plotPoint(event) : null;
+    endGesture();
+    if (point) onDrawPoint(point);
+  }
+
+  function cancel(event: PointerEvent<SVGSVGElement>) {
+    if (gesture.current?.id === event.pointerId) endGesture();
   }
 
   function mapKeys(event: KeyboardEvent<SVGSVGElement>) {
@@ -178,7 +192,7 @@ export function PlanView({
   return <svg ref={svg} className="plan-svg" viewBox={`${center[0] - width / 2} ${-center[1] - height / 2} ${width} ${height}`}
     aria-label={draft ? 'Draw a plot on the map' : 'Editable site plan in metres'} aria-describedby="plan-instructions" role="group" tabIndex={0}
     onKeyDown={mapKeys} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
-    onPointerCancel={() => { gesture.current = null; }} onLostPointerCapture={() => { gesture.current = null; }}>
+    onPointerCancel={cancel} onLostPointerCapture={cancel}>
     <defs>
       <pattern id="metre-grid" patternUnits="userSpaceOnUse" width="10" height="10">
         <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#3d5360" strokeWidth=".22" />
