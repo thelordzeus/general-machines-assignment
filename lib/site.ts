@@ -49,6 +49,11 @@ const tracedArea = Math.abs(outline.reduce((sum, [x, y], i) => {
 
 export const filedParcel: Ring = outline.map(([x, y]) => [x, y * site.deedArea / tracedArea]);
 
+export function isFiledParcel(parcel: Ring) {
+  return parcel.length === filedParcel.length &&
+    parcel.every(([x, y], index) => x === filedParcel[index][0] && y === filedParcel[index][1]);
+}
+
 export const initialScenario: Scenario = {
   parcel: filedParcel,
   frontage: 0,

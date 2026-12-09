@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
-import { initialScenario, site, sources } from '@/lib/site';
+import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
 import { EnvelopeRulesPanel } from './envelope-rules-panel';
 import { PlanView } from './plan-view';
@@ -25,6 +25,11 @@ const format = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const fixed = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const scenarioWidth = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
 
+type ScenarioResult = { scenario: Scenario } & (
+  | { data: Evaluation; error?: never }
+  | { data?: never; error: { title: string; message: string } }
+);
+
 function NumberField({ id, value, min, max, step, unit, onChange }: {
   id: string; value: number; min: number; max: number; step: number; unit?: string; onChange: (value: number) => void;
 }) {
@@ -33,6 +38,8 @@ function NumberField({ id, value, min, max, step, unit, onChange }: {
   const numeric = draft === null || draft === '' ? NaN : Number(draft);
   const valid = Number.isFinite(numeric) && numeric >= min && numeric <= max;
   const invalid = draft !== null && !valid && (attempted || draft !== '');
+  const showFeedback = draft !== null && numeric !== value;
+  const feedbackId = `${id}-feedback`;
 
   function apply() {
     if (draft === null) return;
@@ -48,14 +55,17 @@ function NumberField({ id, value, min, max, step, unit, onChange }: {
   return <div>
     <div className="number-field">
       <input id={id} type="number" inputMode="decimal" min={min} max={max} step={step} value={draft ?? value}
-        aria-invalid={invalid || undefined} aria-describedby={invalid ? `${id}-error` : undefined}
+        aria-invalid={invalid || undefined} aria-describedby={showFeedback ? feedbackId : undefined}
         onBlur={apply} onChange={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => {
           if (event.key === 'Enter') { event.preventDefault(); apply(); }
           if (event.key === 'Escape') { setDraft(null); setAttempted(false); }
         }} />
       {unit && <span aria-hidden="true">{unit}</span>}
     </div>
-    {invalid && <p className="field-error" id={`${id}-error`} role="alert">Enter {min}–{max} {unit}. Still using {value} {unit}.</p>}
+    {showFeedback && <p className={invalid ? 'field-error' : 'field-hint'} id={feedbackId} role={invalid ? 'alert' : 'status'}>
+      {invalid ? <>Enter {min}–{max} {unit}. Still using {value} {unit}.</>
+        : <><strong>Using {value} {unit}.</strong>{valid && ' Press Enter or Tab to apply.'}</>}
+    </p>}
   </div>;
 }
 
@@ -100,7 +110,7 @@ function ConceptPanel({ concept, active, needsSiteReview, onSelect }: {
 }
 
 const sourceCards = [
-  { name: 'District frontage letter', description: '22 October 2018. Confirms the 6.00 m public right-of-way at deed 3128.', url: sources.road },
+  { name: 'District frontage letter', description: '22 October 2018. Confirms the 6.00 m public right-of-way at the filed north frontage of deed 3128.', url: sources.road },
   { name: 'Planning office letter', description: '18 October 2018. Confirms Yo.7-10 for the deed.', url: sources.zoning },
   { name: 'Site plan and deed area', description: 'The filed plan for The Excel Ladprao–Sutthisan gives the 83.87 m frontage. The Land Office records 5,364 m².', url: sources.plan, detail: { name: 'Land Office letter', url: sources.area } },
   { name: 'Bangkok map layers', description: 'BMA 2025 footprints, roads, water and recorded building heights. Façade and roof-edge details are stylized. Where heights are missing, the map shows indicative volumes. Exploration uses a wider display extract.', url: sources.basemap, detail: { name: 'Yo.7-10 polygon', url: sources.zoneGeometry } },
@@ -122,7 +132,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const mapShell = useRef<HTMLElement>(null);
   const arrival = useRef<CameraArrival>({ pending: true });
   const [scenario, setScenario] = useState<Scenario>(initialScenario);
-  const [result, setResult] = useState<{ scenario: Scenario; data?: Evaluation; error?: string }>({ scenario: initialScenario, data: initialEvaluation });
+  const [result, setResult] = useState<ScenarioResult>({ scenario: initialScenario, data: initialEvaluation });
   const [view, setView] = useState<'3d' | 'plan'>('3d');
   const [webglError, setWebglError] = useState(false);
   const [neighborhood, setNeighborhood] = useState<MapContext | null>();
@@ -199,11 +209,22 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(scenario), signal: controller.signal,
         });
-        const data = await response.json();
+        const data = await response.json().catch(() => null);
         if (controller.signal.aborted) return;
-        setResult(response.ok ? { scenario, data } : { scenario, error: data.error ?? 'The scenario could not be evaluated.' });
+        if (response.ok && Array.isArray(data?.concepts)) {
+          setResult({ scenario, data });
+        } else {
+          const invalidOutline = response.status === 422 && !isSimpleParcel(scenario.parcel);
+          const message = typeof data?.error === 'string' ? data.error : 'The scenario could not be evaluated.';
+          setResult({ scenario, error: {
+            title: invalidOutline ? 'Outline needs attention' : 'Evaluation unavailable',
+            message: `${message} ${invalidOutline ? 'Edit the outline to retry.' : 'Change an input to retry.'}`,
+          } });
+        }
       } catch {
-        if (!controller.signal.aborted) setResult({ scenario, error: 'The rule server could not be reached. Change an input to retry.' });
+        if (!controller.signal.aborted) setResult({ scenario, error: {
+          title: 'Evaluation unavailable', message: 'The rule server could not be reached. Change an input to retry.',
+        } });
       }
     }, 110);
 
@@ -221,11 +242,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
   const mapCoverage = evaluation?.siteReview.mapCoverage;
   const needsSiteReview = waterOverlapArea > 0 || mapCoverage === 'outside' || mapCoverage === 'partial';
-  const filedOutline = scenario.parcel === initialScenario.parcel;
-  const filedRoad = filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
-  const zoneApplies = evaluation && evaluation.status !== 'outside-zone';
+  const filedOutline = isFiledParcel(scenario.parcel);
+  const filedRoad = !draft && filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
+  const outsideZone = evaluation?.status === 'outside-zone';
+  const zoneApplies = evaluation && !outsideZone;
   const pending = !draft && !current;
-  const problem = draftError || (!draft && current?.error) || evaluation?.message;
+  const zoneLabel = outsideZone ? `Outside ${site.zone}` : zoneApplies ? site.zone : pending ? 'Checking zone…' : 'Zone unchecked';
+  const failure = draft ? undefined : current?.error;
+  const failureFeedback = failure && <><strong>{failure.title}.</strong> {failure.message}</>;
+  const problem = draftError || failure?.message || evaluation?.message;
   const noFit = evaluation && evaluation.status !== 'ready';
 
   function change<K extends keyof Scenario>(key: K, value: Scenario[K]) {
@@ -388,9 +413,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <strong>Explore Wang Thonglang</strong>
           <span>{format.format(city.buildings.length)} mapped buildings · BMA 2025</span>
         </div> : <div className={`viewer-status map-glass ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
-          <div className="viewer-status-copy" role={(!draft && current?.error) || draftError ? 'alert' : 'status'}>
-            <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : current?.error ? 'Outline needs attention'
-              : evaluation?.status === 'outside-zone' ? 'Outside the supported zone' : noFit ? 'No fitting model'
+          <div className="viewer-status-copy" role={failure || draftError ? 'alert' : 'status'}>
+            <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : failure ? failure.title
+              : outsideZone ? 'Outside the supported zone' : noFit ? 'No fitting model'
               : needsSiteReview ? 'Site review required' : `${evaluation?.concepts.length ?? 0} fitting ${evaluation?.concepts.length === 1 ? 'concept' : 'concepts'}`}</strong>
             {problem && <p>{problem}</p>}
             {waterOverlapArea > 0 && <p><strong>Mapped water overlap.</strong> BMA water covers {format.format(waterOverlapArea)} m² of this plot. Verify the water boundary and legal status.</p>}
@@ -453,8 +478,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             aria-controls="panel-content" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(!sheetExpanded)}>{sheetExpanded ? <ChevronDown /> : <ChevronUp />}</button>
         </div>
         <div className="project-tags">
-          <span className={`pill ${evaluation?.status === 'outside-zone' ? 'pill-fail' : 'zone-pill'}`}>{evaluation?.status === 'outside-zone' ? 'Outside Yo.7-10' : 'Yo.7-10'}</span>
-          <span className="parcel-id">{filedOutline ? 'Deed 3128' : 'Reference deed 3128'}</span>
+          <span className={`pill ${outsideZone ? 'pill-fail' : zoneApplies ? 'zone-pill' : 'pill-review'}`}>{zoneLabel}</span>
+          <span className="parcel-id">{filedOutline && !draft ? 'Deed 3128' : 'Reference deed 3128'}</span>
           {!sheetExpanded && allowance && <span className="sheet-summary">Example · {fixed.format(allowance.floorArea)} m² GFA</span>}
         </div>
       </header>
@@ -465,12 +490,13 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       <div className="panel-scroll" id="panel-content" tabIndex={0} aria-label="Project details">
         <dl className="site-metrics">
           <div><dt>Plot area</dt><dd>{evaluation ? format.format(evaluation.area) : '—'} <span>m²</span></dd></div>
-          <div><dt>Confirmed public ROW</dt><dd>{fixed.format(site.frontageWidth)} <span>m</span></dd></div>
+          <div><dt>{filedRoad ? 'Confirmed public ROW' : 'Assumed road width'}</dt>
+            <dd>{draft ? '—' : <>{scenarioWidth.format(scenario.roadWidth)} <span>m</span></>}</dd></div>
           <div><dt>Base FAR</dt><dd>{zoneApplies ? <>5 <span>: 1</span></> : '—'}</dd></div>
           <div><dt>Minimum open ground</dt><dd>{minimumOpen != null ? <>{format.format(minimumOpen)} <span>m²</span></> : '—'}</dd></div>
         </dl>
         <div id="envelope" className="panel-section">
-          <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
+          <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending} failureFeedback={failureFeedback}
             onSelect={selectRule} onBasis={setRuleBasis} />
           {allowance && evaluation?.explanation && evaluation.maxFloorArea != null && evaluation.openSpaceCoverageLimit != null && showEnvelope && <section className="allowance-summary" aria-label={needsSiteReview ? 'Study volume for site review' : 'Allowed volume at the selected height'}>
             <div className="allowance-heading"><h3>{needsSiteReview ? 'Study volume for site review' : 'Example allowed volume'}</h3><p>{format.format(allowance.height)} m high · {allowance.limitingRule} governs footprint</p></div>
@@ -534,7 +560,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
               </div>}
             </div>
 
-            <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed frontage. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
+            <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed north frontage of deed 3128. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
           </section>
       <section id="concepts" className="concept-section panel-section" aria-labelledby="concepts-title" aria-busy={pending}>
         <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
@@ -543,7 +569,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           viewer.current?.focus({ preventScroll: true });
           setSheetExpanded(false);
         }} />)}</div>
-          : <div className="card concept-placeholder">{draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating both concepts…' : 'No fitting concepts to show.'}</div>}
+          : <div className="card concept-placeholder">{failureFeedback ?? (draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating both concepts…' : 'No fitting concepts to show.')}</div>}
       </section>
 
       <section id="sources" className="sources-section panel-section" aria-labelledby="sources-title">
