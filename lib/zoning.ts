@@ -717,6 +717,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       halfPlane([0, 0], [0, 1], fittingDepth));
     const localWater = waterOverlap.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
     const groundEnd = bounds(localGround.flat(2)).top;
+    const courtLayoutsPerBayCount = 8;
     const courtLayouts: { layout: ParkingLayoutWithReach; maximum: number }[] = [];
     let placed: Concept | null = null;
     let foundAisle = false;
@@ -780,20 +781,25 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       const parkingPlate = bays * largeBuildingParkingAreaPerBay / storeys;
       const largestWithBays = Math.min(maximumPlate, parkingPlate);
       if (placed && largestWithBays <= placed.footprintArea + 0.03) break;
-      // Save a bounded set of continuous aisles per bay count for court recovery.
-      let remainingCourtLayouts = 8;
+      // Keep the longest continuous reaches for court recovery. Equal reaches
+      // retain their enumeration order.
+      const longestAisles: ParkingLayoutWithReach[] = [];
       for (const layout of layoutsFor(bays)) {
         placed = tryLayout(layout, largestWithBays) ?? placed;
         const end = layout.lane[layout.lane.length - 1][1];
-        if (!placed && remainingCourtLayouts > 0 && layout.aisleEndLimit > end
-          && end + courtDepth + 2.7 <= groundEnd) {
-          courtLayouts.push({ layout, maximum: largestWithBays });
-          remainingCourtLayouts--;
+        if (!placed && layout.aisleEndLimit > end && end + courtDepth + 2.7 <= groundEnd
+          && (longestAisles.length < courtLayoutsPerBayCount
+            || layout.aisleEndLimit > longestAisles[courtLayoutsPerBayCount - 1].aisleEndLimit)) {
+          const aheadOf = longestAisles.findIndex((aisle) => layout.aisleEndLimit > aisle.aisleEndLimit);
+          if (aheadOf === -1) longestAisles.push(layout);
+          else longestAisles.splice(aheadOf, 0, layout);
+          if (longestAisles.length > courtLayoutsPerBayCount) longestAisles.pop();
         }
         // A later offset or stall split can be the first usable frontage.
         // Stop at the area bound after allowing for the fitting margin.
         if (placed && placed.footprintArea >= largestWithBays - 0.05) break;
       }
+      courtLayouts.push(...longestAisles.map((layout) => ({ layout, maximum: largestWithBays })));
     }
 
     if (!placed && foundAisle) {

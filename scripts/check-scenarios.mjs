@@ -1197,3 +1197,27 @@ await scenario('A neck narrower than the aisle blocks the rear court', pinchedCo
   assert.equal(result.tallerCondo.status, 'no-fit');
   assert.equal(result.tallerCondo.concepts.length, 0);
 });
+
+const offsetRearCourtParcel = [
+  [0, 0], ...Array.from({ length: 9 }, (_, index) => [5 + index / 4, 0]), [25, 0],
+  [25, -17.4], [20, -17.4], [20, -32], [23, -32], [23, -44], [35, -44], [35, -58],
+  [-1, -58], [-1, -44], [11, -44], [11, -32], [14, -32], [14, -17.4], [13, -17.4],
+  [13, -20], [3, -20], [3, -17.4], [0, -17.4],
+];
+for (const mirror of [1, -1]) {
+  await scenario(`Split frontage retains the only aisle to the rear court${mirror === -1 ? ' (reflected)' : ''}`,
+    offsetRearCourtParcel.map(([x, y]) => [mirror * x, y]), {}, (result, input) => {
+      const condo = verifyFlagLotFrontage(result, input);
+      closeTo(result.tallerCondo.frontageLength, 25, 'The split frontage spans the whole road edge');
+      assert.equal(condo.storeys, 8);
+      assert.ok(condo.floorArea >= 1_056 - tolerance);
+      assert.equal(condo.checks.find(({ id }) => id === 'front-court').label, 'Connected front court');
+      const aisleX = condo.accessLane.map(([x]) => mirror * x);
+      assert.ok(Math.abs(Math.min(...aisleX) - 14) < 1e-7 && Math.abs(Math.max(...aisleX) - 20) < 1e-7);
+      const deepestBay = Math.max(...condo.parking.flat().map(([, y]) => -y));
+      const aisleEnd = Math.max(...condo.accessLane.map(([, y]) => -y));
+      const courtStart = Math.min(...condo.footprint.map(([, y]) => -y)) - 12;
+      assert.ok(deepestBay <= 17.4 + 1e-7 && aisleEnd > 32);
+      assert.ok(Math.abs(aisleEnd - courtStart) < 1e-7, 'The selected aisle reaches the court edge');
+    });
+}
