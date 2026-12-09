@@ -1,6 +1,8 @@
-# Bangkok Envelope · Soi 62
+# Bangkok Envelope, Soi 62
 
 A Next.js zoning and massing study for The Excel Ladprao–Sutthisan, deed 3128 in Yo.7-10. The site can be edited in plan or inspected in 3D. Both residential options are evaluated by the server against the same scenario.
+
+The app evaluates a deliberately limited residential concept study. It reports the 5:1 FAR budget separately from the illustrative study mass and leaves the full regulatory floor-area and height allowance unresolved. Each concept includes source-linked modeled checks and outstanding reviews for survey evidence, nearby water and assumed public-road access as applicable.
 
 ```sh
 npm ci

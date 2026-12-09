@@ -97,7 +97,9 @@ export function* parkingLayouts(plot: Region, street: Ring, units: number): Gene
   // Try parcel-aligned aisle edges as well as regularly spaced offsets. A
   // narrow, offset passage can fall between the regular samples.
   const alignedOffsets = vertices.flatMap(([x]) => [x, x - aisleWidth]).filter((x) => x > 0 && x < end);
-  const arrangements = [[units, 0], [0, units], [Math.ceil(units / 2), Math.floor(units / 2)]];
+  const preferred = [units, 0, Math.ceil(units / 2), Math.floor(units / 2)];
+  const arrangements = [...new Set([...preferred, ...Array.from({ length: units + 1 }, (_, left) => left)])]
+    .map((left) => [left, units - left]);
 
   for (const x of new Set([...offsets, ...alignedOffsets])) {
     const opening = frontageOpening(street, x, x + aisleWidth);
@@ -140,6 +142,12 @@ function interiorBoxes(region: Region, minimum: number): Box[] {
   const width = right - left;
   const depth = top - bottom;
   if (width < 2.7 || depth < 2.7 || width * depth < minimum) return [];
+  // Exact component bounds preserve narrow and small plates that the sampled
+  // boxes below can lose to their grid margin. Every plate is still checked
+  // against the actual available polygon before it can be offered.
+  const componentBoxes = region.map(([shell]) => bounds(shell)).filter((box) =>
+    box.right - box.left >= 2.7 && box.top - box.bottom >= 2.7
+    && (box.right - box.left) * (box.top - box.bottom) >= minimum);
   const step = Math.max(0.65, width / 112, depth / 112);
   const columns = Math.ceil(width / step);
   const rows = Math.ceil(depth / step);
@@ -182,7 +190,7 @@ function interiorBoxes(region: Region, minimum: number): Box[] {
   }
 
   candidates.sort((a, b) => b.area - a.area);
-  return candidates.slice(0, 90).map(({ box }) => box);
+  return [...componentBoxes, ...candidates.slice(0, 90).map(({ box }) => box)];
 }
 
 function shapedPlate(box: Box, id: Concept['id'], target: number): Ring {

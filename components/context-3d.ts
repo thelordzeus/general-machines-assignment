@@ -3,7 +3,6 @@ import { signedArea } from '@/lib/geometry';
 import type { ContextBuilding, ElevatedPoint, Point, Ring } from '@/lib/types';
 
 const palette = ['#8b98a2', '#a0a6a8', '#798b9b', '#94a1a8', '#b1aaa0', '#879398'].map((hex) => new THREE.Color(hex));
-const unknown = new THREE.Color('#636f78');
 
 function openRing(ring: Ring) {
   const [x, y] = ring[0];
@@ -11,13 +10,14 @@ function openRing(ring: Ring) {
   return last[0] === x && last[1] === y ? ring.slice(0, -1) : ring;
 }
 
-// Bake the static city into one mesh and two line layers. The study overlays can redraw independently.
+// Bake the static city into one mesh and line layers. The study overlays can redraw independently.
 export function cityBuildings(buildings: ContextBuilding[]) {
   const group = new THREE.Group();
   const positions: number[] = [];
   const colors: number[] = [];
   const roofEdges: number[] = [];
   const courses: number[] = [];
+  const unknownHeightEdges: number[] = [];
 
   function vertex([x, y]: Point, height: number, color: THREE.Color) {
     positions.push(x, height, -y);
@@ -25,11 +25,21 @@ export function cityBuildings(buildings: ContextBuilding[]) {
   }
 
   for (const building of buildings) {
-    const height = building.height ?? (building.storeys ? building.storeys * 3.1 : 3.2);
-    const levels = Math.max(1, Math.min(24, Math.round(building.storeys ?? height / 3.4)));
-    const roof = building.height === null ? unknown : palette[building.id % palette.length];
+    const height = building.height;
     for (const polygon of building.shape) {
       const rings = polygon.map(openRing);
+      if (height === null || height <= 0) {
+        for (const ring of rings) {
+          for (let i = 0; i < ring.length; i++) {
+            const a = ring[i];
+            const b = ring[(i + 1) % ring.length];
+            unknownHeightEdges.push(a[0], 0.055, -a[1], b[0], 0.055, -b[1]);
+          }
+        }
+        continue;
+      }
+      const levels = Math.max(1, Math.min(24, Math.round(building.storeys ?? height / 3.4)));
+      const roof = palette[building.id % palette.length];
       const [outer, ...holes] = rings.map((ring) => ring.map(([x, y]) => new THREE.Vector2(x, y)));
       const points = rings.flat();
       for (const triangle of THREE.ShapeUtils.triangulateShape(outer, holes)) {
@@ -69,7 +79,7 @@ export function cityBuildings(buildings: ContextBuilding[]) {
   mesh.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   mesh.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   group.add(new THREE.Mesh(mesh, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })));
-  group.add(mapLines(roofEdges, '#b0bec7', 0.62), mapLines(courses, '#9aaebc', 0.29));
+  group.add(mapLines(roofEdges, '#b0bec7', 0.62), mapLines(courses, '#9aaebc', 0.29), mapLines(unknownHeightEdges, '#9bacb8', 0.9));
   return group;
 }
 

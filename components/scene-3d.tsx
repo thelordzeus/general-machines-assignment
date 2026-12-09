@@ -14,6 +14,8 @@ export interface CameraArrival {
   finish?: () => void;
 }
 
+export type SceneUnavailableReason = 'webgl-unavailable' | 'webgl-context-lost';
+
 interface Props {
   context: MapContext;
   neighborhoodReady: boolean;
@@ -32,7 +34,7 @@ interface Props {
   cameraReset: number;
   zoom: number;
   onZoom: (zoom: number) => void;
-  onUnavailable: () => void;
+  onUnavailable: (reason: SceneUnavailableReason) => void;
 }
 
 const cameraOffset = new THREE.Vector3(140, 182, 171).setLength(920);
@@ -126,6 +128,7 @@ function volume(group: THREE.Group, polygon: Polygon, roof: (point: Point) => nu
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(data, 3));
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
     color: '#5fcbba', opacity: focusedRule ? 0.09 : 0.21, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   }));
   mesh.renderOrder = 2;
   group.add(mesh);
@@ -202,7 +205,7 @@ export function Scene3D({ context, neighborhoodReady, arrival, scenario, evaluat
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     } catch {
       setUnavailable(true);
-      onUnavailable();
+      onUnavailable('webgl-unavailable');
       return;
     }
 
@@ -287,7 +290,7 @@ export function Scene3D({ context, neighborhoodReady, arrival, scenario, evaluat
       repaint();
     }
 
-    const lost = (event: Event) => { event.preventDefault(); onUnavailable(); };
+    const lost = (event: Event) => { event.preventDefault(); setUnavailable(true); onUnavailable('webgl-context-lost'); };
     const changed = () => {
       if (camera.zoom !== reportedZoom.current) {
         reportedZoom.current = camera.zoom;

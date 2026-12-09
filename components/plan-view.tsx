@@ -4,7 +4,7 @@ import { memo, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { frontageRun } from '@/lib/geometry';
-import type { Concept, Evaluation, Point, Region, Ring, Scenario, SiteContext } from '@/lib/types';
+import type { Concept, Evaluation, MapContext, Point, Region, Ring, Scenario } from '@/lib/types';
 
 function path(ring: Ring) {
   return ring.length ? `M ${ring.map(([x, y]) => `${x},${-y}`).join(' L ')} Z` : '';
@@ -27,7 +27,7 @@ function RuleHighlight({ overlay }: { overlay: RuleOverlay }) {
   </g>;
 }
 
-const MapContext = memo(function MapContext({ context }: { context: SiteContext }) {
+const ContextLayer = memo(function ContextLayer({ context, zone }: { context: MapContext; zone: Region }) {
   return <g fillRule="evenodd" aria-hidden="true">
     <path d={regionPath(context.water)} fill="#215768" />
     <path d={regionPath(context.roadAreas)} fill="#455766" stroke="#647b87" strokeWidth=".15" />
@@ -35,12 +35,13 @@ const MapContext = memo(function MapContext({ context }: { context: SiteContext 
     {context.buildings.filter((building) => !building.subject).map((building) => (
       <path key={building.id} d={regionPath(building.shape)} fill={building.height === null ? 'none' : '#566773'} stroke="#7a8e98" strokeWidth=".18" />
     ))}
-    <path d={regionPath(context.zone)} fill="none" stroke="#78b9af" strokeWidth=".3" strokeDasharray="2 2" />
+    <path d={regionPath(zone)} fill="none" stroke="#78b9af" strokeWidth=".3" strokeDasharray="2 2" />
   </g>;
 });
 
 interface Props {
-  context: SiteContext;
+  context: MapContext;
+  zone: Region;
   scenario: Scenario;
   evaluation: Evaluation | null;
   concept: Concept | null;
@@ -68,7 +69,7 @@ const directions: Record<string, Point> = {
 };
 
 export function PlanView({
-  context, scenario, evaluation, concept, overlay, showEnvelope, showContext, needsSiteReview, selectedVertex, zoom,
+  context, zone, scenario, evaluation, concept, overlay, showEnvelope, showContext, needsSiteReview, selectedVertex, zoom,
   center, frame, draft, onPan, onSelectVertex, onMoveVertex, onDrawPoint,
 }: Props) {
   const svg = useRef<SVGSVGElement>(null);
@@ -187,7 +188,7 @@ export function PlanView({
       </pattern>
     </defs>
     <rect x={center[0] - width} y={-center[1] - height} width={2 * width} height={2 * height} fill="url(#metre-grid)" aria-hidden="true" />
-    {showContext && <MapContext context={context} />}
+    {showContext && <ContextLayer context={context} zone={zone} />}
     {draft ? <g aria-hidden="true">
       <polyline points={draft.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#e6f3ec" strokeWidth=".55" />
       {draft.length >= 2 && <line x1={draft[0][0]} y1={-draft[0][1]} x2={draft[1][0]} y2={-draft[1][1]} stroke="#ffc985" strokeWidth=".7" />}
