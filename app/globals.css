@@ -59,6 +59,7 @@ svg { flex-shrink: 0; }
 .viewer-status, .explore-caption { display: grid; gap: 7px; border-radius: 11px; padding: 7px 11px; width: max-content; max-width: min(100%, 380px); }
 .viewer-status strong, .explore-caption strong { font-size: 12px; font-weight: 640; }
 .viewer-status p, .explore-caption span { font-size: 11px; color: #c4d9db; }
+.explore-caption a { text-decoration: underline; text-underline-offset: .15em; }
 .viewer-status.viewer-warning { background: #322820ef; border-color: #e3b87678; color: #ffe9c7; }
 .viewer-status.viewer-warning p { color: #f6e5ca; }
 .map-top.is-drawing > .viewer-status { pointer-events: none; }

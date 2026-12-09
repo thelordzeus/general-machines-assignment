@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "outDir": ".map-tests",
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "."
+  },
+  "include": ["scripts/check-map-display.mjs"]
+}
