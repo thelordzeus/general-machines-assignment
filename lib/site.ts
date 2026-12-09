@@ -12,7 +12,7 @@ export const sources = {
   filing: 'https://eia.onep.go.th/eia/detail?id=8980',
   roadInventory: `${bma}/ROAD/ROAD_BMA/FeatureServer/1/query?objectIds=9082&outFields=ROAD_NAME%2CROAD_WIDTH%2CSURFACE_WIDTH&returnGeometry=false&f=pjson`,
   zoneGeometry: `${bma}/GI_Platform/BMAGI_Planing/MapServer/1/query?objectIds=337&outFields=OBJECTID%2CLUP_SUBZON&outSR=4326&f=geojson`,
-  basemap: `${bma}/Basemap_Service/CPUD_Basemap_2568/MapServer`,
+  basemap: `${bma}/Basemap_Service/CPUD_Basemap_2568/MapServer?f=pjson`,
   planningLaw: `${bangkokPlan}#page=27`,
   planningRatios: `${bangkokPlan}#page=29`,
   buildingLaw: `${bangkokOrdinance}#page=14`,
