@@ -735,6 +735,29 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
   assert.equal(bridge?.status, 'review');
   assert.match(bridge.requirement, /at least 50 m from its end/);
   assert.ok(bridge.sources.some(({ label, href }) => label.includes('§91') && href.endsWith('#page=29')));
+  const ordinance = '/sources/bangkok-building-ordinance-2001.pdf';
+  const checkFor = (id) => condo.checks.find((check) => check.id === id);
+  assert.deepEqual({
+    aisle: checkFor('access').source,
+    junction: checkFor('junction-clearance').source,
+    continuation: checkFor('road-continuation').source,
+    layout: condo.explanation.rules.layout.sources.filter(({ label }) => /§52|§53/.test(label)),
+    environmental: checkFor('environmental-review').source,
+    alarm: checkFor('fire-alarm').source,
+    largerUse: checkFor('full-allowance').sources?.find(({ label }) => label.includes('§14(11)'))?.href,
+  }, {
+    aisle: `${ordinance}#page=28`,
+    junction: `${ordinance}#page=29`,
+    continuation: `${ordinance}#page=29`,
+    layout: [
+      { label: 'Bangkok ordinance §52(6)', href: `${ordinance}#page=15` },
+      { label: 'Bangkok ordinance §53', href: `${ordinance}#page=16` },
+    ],
+    environmental: 'https://www.onep.go.th/wp-content/uploads/2024/01/2567-01-05-p240-mnre-announcement.pdf#page=24',
+    alarm: 'https://www.baanwan.go.th/www/file/law/file7.41.pdf#page=2',
+    largerUse: '/sources/bangkok-plan-2013.pdf#page=27',
+  }, 'Filed condo cites the governing PDF pages');
+  assert.match(result.tallerCondo.fullAllowance.explanation, /§14\(11\).*over 10,000 m².*at least 30 m.*within 500 m/);
   for (const concept of result.concepts) {
     const explanation = concept.explanation;
     const rules = explanation.rules;

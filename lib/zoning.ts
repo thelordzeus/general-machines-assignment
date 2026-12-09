@@ -134,10 +134,10 @@ function condoChecks(plotArea: number, storeys: number, roofHeight: number, plat
   review('parking-design', 'Unit mix and vehicle turning', 'Parking schedule required',
     'Verify the final number of units of 60 m² or more, the parking count based on that mix, turning and marked spaces. The modeled bays establish the gross-area minimum.', sources.parkingCountLaw),
   review('environmental-review', 'Environmental assessment', 'Unit count and usable area required',
-    'Check the ONEP screening thresholds of 80 units or 4,000 m² of usable area against the actual schedule.', sources.eiaApplicability)];
+    'Check the actual schedule against the MNRE notice, Annex 4 item 31. The thresholds are at least 80 units or at least 4,000 m² of usable area.', sources.eiaApplicability)];
   if (grossArea > 2_000) {
     checks.push(review('fire-alarm', 'Fire alarms on every floor', `${storeys} floors require coverage`,
-      'Confirm automatic detection, manual activation and audible or visible warning coverage in the fire design.', sources.nationalFireLaw));
+      'Ministerial Regulation 39 §5 requires alarms on every floor for a block over 2,000 m². Confirm automatic detection, manual activation and audible or visible warnings under §6(1)–(2).', sources.nationalFireLaw));
   }
   if (classification.specialByHeight) {
     checks.push(review('special-building', 'Special building review', 'Roof above 15 m',
@@ -306,7 +306,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null, openSpaceCoverageLimit: null,
     fullAllowance: {
       status: 'unresolved', floorArea: null, height: null,
-      explanation: 'The full regulatory allowance is unresolved. The studies cover compact residential designs and one low-rise condo block with surface parking. Additional blocks, high-rise and extra-large building classes, and project-specific approvals need further evaluation. The FAR budget alone does not establish achievable floor area or height.',
+      explanation: 'The 5:1 FAR gives a base area budget. Taller Condo has a study cap of 9,999.99 m² for one block. Achievable floor area and height remain unresolved. Additional blocks, high-rise and extra-large building classes, and project approvals need further review. Yo.7 §14(11) requires collective housing over 10,000 m² in aggregate to front directly on a public road with a legal right-of-way at least 30 m wide or qualify under the exception within 500 m of the area around a mass-transit rail station. The filed site has a documented 6 m frontage and a route to 30 m Lat Phrao Road. The planning basis for the filed two-block approval remains unverified.',
     },
     frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [], siteReview,
     mode: roadFiled ? 'filed' : 'scenario',
@@ -518,7 +518,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       const parkingWater = wetBays.reduce((total, size) => total + size, 0);
       const access = check('access', 'Driveway and aisle width', above(width, aisleWidth) && continuous && (parkingCount < 15 || roadWidth >= 6),
         `${metres(width)} aisle, ${metres(roadWidth)} road`,
-        'Continuous 6 m lane from frontage to each bay. At 15+ bays, frontage width must also be at least 6 m. See the separate public-road continuation check.', sources.parkingCountLaw);
+        'Continuous 6 m lane from frontage to each bay. At 15+ bays, frontage width must also be at least 6 m. See the separate public-road continuation check.', sources.parkingAisleLaw);
       const aisleWater = mappedWaterArea(ringRegion(layout.lane));
       checks.push(
         wetBays.length ? reviewMappedWater(parking,
@@ -589,7 +589,10 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     });
     checks.push({
       id: 'full-allowance', label: 'Full regulatory allowance', status: 'review', value: 'Unresolved beyond study scope',
-      requirement: base.fullAllowance.explanation, source: '#study-scope',
+      requirement: base.fullAllowance.explanation, source: '#study-scope', sources: [
+        { label: 'App study scope', href: '#study-scope' },
+        { label: '2013 Bangkok plan §14(11)', href: sources.planningLaw },
+      ],
     });
 
     const available = componentContaining(subtract(buildGround, layout.paving), building);
@@ -650,7 +653,8 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       for (const basis of ['example', 'concept'] as const) rules.layout[basis].notes = layoutNotes;
       rules.layout.sources = [
         { label: 'Bangkok ordinance §§84–85', href: sources.parkingCountLaw },
-        { label: 'Bangkok ordinance §§52–53', href: sources.frontCourtLaw },
+        { label: 'Bangkok ordinance §52(6)', href: sources.openSpaceLaw },
+        { label: 'Bangkok ordinance §53', href: sources.frontCourtLaw },
       ];
     }
     const conceptExplanation: ConceptExplanation = {
