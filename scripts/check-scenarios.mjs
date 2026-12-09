@@ -307,11 +307,14 @@ await scenario('9 by 12 m house retains the fitting courtyard', [[-4.5, 0], [4.5
     [[-2.4, -9.8], [2.4, -9.8], [2.4, -7.592], [-0.288, -7.592],
       [-0.288, -2.408], [2.4, -2.408], [2.4, -0.2], [-2.4, -0.2]],
   ]));
-await scenario('9 by 9 m house finds the fitting bar', [[-4.5, 0], [4.5, 0], [4.5, -9], [-4.5, -9]], house, (result) => {
-  assert.equal(result.status, 'ready');
-  assert.ok(result.concepts.some(({ id, footprintArea, checks }) => id === 'garden' && footprintArea >= 30
-    && checks.every(({ status }) => status !== 'fail')));
-  assert.ok(result.buildableArea > 0 && result.envelope.length > 0);
+await scenario('9 by 9 m house retains a shallow courtyard and fitting bar', [[-4.5, 0], [4.5, 0], [4.5, -9], [-4.5, -9]], house, (result, input) => {
+  verifyHouseWitnesses(result, input, []);
+  const courtyard = result.concepts.find(({ id }) => id === 'courtyard').footprint;
+  assert.equal(courtyard.length, 8, 'The compact option retains its C-shaped notch');
+  const courtyardBounds = [[Math.min(...courtyard.map(([x]) => x)), Math.min(...courtyard.map(([, y]) => y))],
+    [Math.max(...courtyard.map(([x]) => x)), Math.max(...courtyard.map(([, y]) => y))]];
+  assert.ok((courtyardBounds[1][0] - courtyardBounds[0][0]) * (courtyardBounds[1][1] - courtyardBounds[0][1]) - ringArea(courtyard) > 1,
+    'The courtyard is visibly distinct from a solid bar');
 });
 await scenario('Deed 3128 shifted 70 m east', shiftedDeed, {}, (result, input) => {
   verifyFits(result, input);

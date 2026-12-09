@@ -194,9 +194,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       const right = panelOpen && details && dockedRight ? Math.round(bounds.right - details.left) : 0;
       const bottom = panelOpen && details && !dockedRight ? Math.round(bounds.bottom - details.top) : 0;
       setMapInset((previous) => previous[0] === right && previous[1] === bottom ? previous : [right, bottom]);
-      const compactPlan = view === 'plan' && mobile.matches && sheetExpanded && !dockedRight;
-      const topPadding = compactPlan ? Math.ceil((mapTop.current?.getBoundingClientRect().bottom ?? 0) - bounds.top + 8) : 0;
-      const bottomPadding = compactPlan ? Math.ceil((mapBottom.current?.getBoundingClientRect().height ?? 0) + 20) : 0;
+      const handheldPlan = view === 'plan' && mobile.matches;
+      const topPadding = handheldPlan ? Math.ceil((mapTop.current?.getBoundingClientRect().bottom ?? 0) - bounds.top + 8) : 0;
+      const bottomPadding = handheldPlan ? Math.ceil((mapBottom.current?.getBoundingClientRect().height ?? 0) + 20) : 0;
       setPlanPadding((previous) => previous[0] === topPadding && previous[1] === bottomPadding ? previous : [topPadding, bottomPadding]);
     }
     measure();
@@ -404,7 +404,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     '--plan-top': `${planPadding[0]}px`, '--plan-bottom': `${planPadding[1]}px`,
   } as CSSProperties;
 
-  return <main className={`map-workspace${planPadding[0] > 0 ? ' compact-plan' : ''}`} ref={mapShell} style={layoutStyle}
+  return <main className={`map-workspace${planPadding[0] > 0 ? ' handheld-plan' : ''}${planPadding[0] > 0 && sheetExpanded && mapInset[1] > 0 ? ' compact-plan' : ''}`} ref={mapShell} style={layoutStyle}
     onPointerDownCapture={stopArrival} onWheelCapture={stopArrival} onKeyDownCapture={stopArrival}>
     <section className="viewer" aria-label="Site model" tabIndex={-1} ref={viewer}>
       <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`}>

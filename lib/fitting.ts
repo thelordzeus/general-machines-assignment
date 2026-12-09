@@ -195,12 +195,14 @@ function interiorBoxes(region: Region, minimum: number, cellInset: number): Box[
   return [...componentBoxes, ...candidates.slice(0, 90).map(({ box }) => box)];
 }
 
-function shapedPlate(box: Box, id: Concept['id'], target: number): Ring {
+function shapedPlate(box: Box, id: Concept['id'], target: number, minimum: number): Ring {
   const width = box.right - box.left;
   const depth = box.top - box.bottom;
   const courtyard = id === 'courtyard';
   const notchWidth = 0.56;
-  const notchDepth = 0.54;
+  // Tight lots can retain a C-shaped option with a shallower courtyard.
+  const notchDepth = courtyard && width * depth * (1 - notchWidth * 0.54) < minimum
+    ? Math.max(0.15, Math.min(0.54, (1 - (minimum + 0.02) / (width * depth)) / notchWidth)) : 0.54;
   const rectangleArea = Math.min(width * depth, target / (courtyard ? 1 - notchWidth * notchDepth : 1));
   const ratio = courtyard ? 1.15 : width >= depth ? 2.25 : 1 / 2.25;
   const proposedWidth = Math.min(width, Math.sqrt(rectangleArea * ratio));
@@ -219,7 +221,7 @@ function bestPlate(available: Region, boxes: Box[], id: Concept['id'], minimum: 
   let best: Ring | null = null;
   let bestArea = 0;
   for (const box of boxes) {
-    const plate = shapedPlate(box, id, target);
+    const plate = shapedPlate(box, id, target, minimum);
     const area = Math.abs(signedArea(plate));
     if (area < minimum || area <= bestArea || !contains(available, plate)) continue;
     best = plate;

@@ -102,9 +102,10 @@ svg { flex-shrink: 0; }
 .compact-map-controls summary { padding: 9px 11px; cursor: pointer; font-size: 11px; font-weight: 620; }
 .compact-map-controls .viewer-footer { margin: 0 8px 8px; }
 .compact-map-controls > p { padding: 0 11px 10px; font-size: 11px; color: var(--muted); }
-.compact-plan .compact-map-controls { display: block; }
+.handheld-plan .compact-map-controls { display: block; }
+.handheld-plan .plan-scene { right: calc(var(--map-right) + 64px); }
 .compact-plan .project-panel.sheet-expanded { max-height: 44dvh; }
-.compact-plan .map-top .water-warning, .compact-plan .map-bottom .viewer-footer { display: none; }
+.handheld-plan .map-top .water-warning, .handheld-plan .map-bottom .viewer-footer { display: none; }
 
 .project-panel {
   position: absolute;
