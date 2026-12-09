@@ -104,7 +104,8 @@ function hasRoadContinuationReview(concept: Concept | null) {
 }
 
 function ConceptPanel({ option, concept, reason, active, selectable, needsSiteReview, onSelect }: {
-  option: typeof conceptOptions[number]; concept: Concept | null; reason?: string; active: boolean; selectable: boolean; needsSiteReview: boolean; onSelect: () => void;
+  option: typeof conceptOptions[number]; concept: Concept | null; reason?: string; active: boolean; selectable: boolean; needsSiteReview: boolean;
+  onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const failures = concept?.checks.filter((check) => check.status === 'fail').length ?? 0;
   const passed = concept?.checks.filter((check) => check.status === 'pass').length ?? 0;
@@ -312,6 +313,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const failureFeedback = failure && <><strong>{failure.title}.</strong> {failure.message}</>;
   const problem = draftError || failure?.message || evaluation?.message;
   const noFit = evaluation && evaluation.status !== 'ready';
+  const condoNoFitReason = condoSelected && evaluation?.status === 'no-fit' ? evaluation.message : undefined;
 
   function selectConcept(id: Concept['id'], focusViewer: boolean) {
     if (apartments) setPrefersCondo(id === 'taller-condo');
@@ -457,14 +459,26 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     } else fit(draft?.length ? draft : scenario.parcel);
   }
 
-  function jumpToSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
-    event.preventDefault();
+  function revealPanelSection(findSection: () => HTMLElement | null, focus = true) {
     setSheetExpanded(true);
     requestAnimationFrame(() => {
-      const section = document.getElementById(id);
+      const section = findSection();
       section?.scrollIntoView({ block: 'start' });
-      section?.focus({ preventScroll: true });
+      if (focus) section?.focus({ preventScroll: true });
     });
+  }
+
+  function jumpToSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
+    event.preventDefault();
+    revealPanelSection(() => document.getElementById(id));
+  }
+
+  function selectConceptCard(event: MouseEvent<HTMLButtonElement>, id: Concept['id'], fit: Concept | null) {
+    const keyboard = event.detail === 0;
+    selectConcept(id, fit !== null || !keyboard);
+    if (fit) return;
+    if (tallerStudy?.status === 'no-fit') setShowEnvelope(true);
+    revealPanelSection(() => document.getElementById('setback-height-limits') ?? document.getElementById('envelope'), keyboard);
   }
 
   const mapLegend = <footer className="viewer-footer map-glass">
@@ -633,7 +647,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             <p className="allowance-note">The thin outline marks the setback and height area.</p>
           </section>}
           {showEnvelope && evaluation?.status === 'no-fit' && evaluation.explanation && evaluation.frontSetback !== null && evaluation.privateSetback !== null && evaluation.heightLimit !== null &&
-            <section className="allowance-summary" aria-label="Setback and height limits">
+            <section id="setback-height-limits" className="allowance-summary" aria-label="Setback and height limits" tabIndex={-1}
+              aria-describedby={condoNoFitReason ? 'setback-height-limits-reason' : undefined}>
               <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {format.format(evaluation.explanation.selectedHeight)} m</p></div>
               <dl>
                 <div><dt>Setback and height area</dt><dd>{format.format(evaluation.explanation.geometricArea)} m²</dd></div>
@@ -641,7 +656,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
                 <div><dt>Front setback</dt><dd>{format.format(evaluation.frontSetback)} m</dd></div>
                 <div><dt>Private-edge setback</dt><dd>{format.format(evaluation.privateSetback)} m</dd></div>
               </dl>
-              <p className="allowance-note">The geometric outline remains available. No fitting study was found; the full allowance is unresolved and is not zero.</p>
+              {condoNoFitReason ? <p className="allowance-note" id="setback-height-limits-reason">
+                {condoNoFitReason} The geometric outline remains available and the full allowance is unresolved.
+              </p> : <p className="allowance-note">The geometric outline remains available. No fitting study was found; the full allowance is unresolved and is not zero.</p>}
             </section>}
         </div>
 
@@ -693,7 +710,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         {choices.length > 0 && <div className="concept-grid">
           {choices.map(({ option, concept: choice, selectable }) => <ConceptPanel key={option.id} option={option} concept={choice} selectable={selectable}
             reason={option.id === 'taller-condo' ? condoReason : undefined} active={selectedChoice === option.id}
-            needsSiteReview={needsParcelReview || hasRoadContinuationReview(choice)} onSelect={() => selectConcept(option.id, true)} />)}
+            needsSiteReview={needsParcelReview || hasRoadContinuationReview(choice)} onSelect={(event) => selectConceptCard(event, option.id, choice)} />)}
         </div>}
       </section>
 

@@ -710,6 +710,37 @@ test('the no-fit warning passes the reported corner drag through to Plan', async
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 });
 
+test('View limits reveals the selected no-fit Condo limits and reason', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { tallerCondo } = await drawReviewPlot(page, [[-7, 20], [7, 20], [7, -40], [-7, -40]]);
+  expect(tallerCondo.status).toBe('no-fit');
+
+  const concepts = page.getByRole('link', { name: 'Concepts', exact: true });
+  const condo = page.locator('[data-concept="taller-condo"]');
+  const limits = page.getByRole('region', { name: 'Setback and height limits', exact: true });
+  const heading = limits.getByRole('heading', { name: 'Setback and height limits', exact: true });
+  await concepts.click();
+  await condo.getByRole('button', { name: 'View limits', exact: true }).click();
+  await expect(heading).toBeInViewport();
+  await expect(limits.getByText('Modeled height ceiling', { exact: true })).toBeInViewport();
+  await expect(limits.getByText(tallerCondo.message, { exact: false })).toBeInViewport();
+  await expect(page.getByRole('heading', { name: 'Sources and survey status' })).not.toBeInViewport();
+  await expect(page.getByRole('region', { name: 'Site model', exact: true })).toBeFocused();
+  await expect(page.locator('.setback-outline')).toBeVisible();
+  const selected = condo.getByRole('button', { name: 'In view', exact: true });
+  await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  await expect(selected).toBeEnabled();
+
+  await concepts.click();
+  await expect(page.locator('#concepts')).toBeFocused();
+  await selected.focus();
+  await page.keyboard.press('Enter');
+  await expect(heading).toBeInViewport();
+  await expect(limits).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Reset all design inputs' })).toBeFocused();
+});
+
 test('switching to Detached house shows a fitting compact study and remembers the apartment Condo', async ({ page }) => {
   await page.getByRole('link', { name: 'Concepts', exact: true }).click();
   const picker = page.getByRole('group', { name: 'Choose a concept', exact: true });
