@@ -161,11 +161,9 @@ export function PlanView({
   function finish(event: PointerEvent<SVGSVGElement>) {
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
+    const point = draft && active.corner === null && !active.moved ? plotPoint(event) : null;
     endGesture();
-    if (draft && active.corner === null && !active.moved) {
-      const point = plotPoint(event);
-      if (point) onDrawPoint(point);
-    }
+    if (point) onDrawPoint(point);
   }
 
   function cancel(event: PointerEvent<SVGSVGElement>) {

@@ -382,3 +382,46 @@ test.describe('expanded portrait plan gestures', () => {
     });
   }
 });
+
+test.describe('portrait draft taps', () => {
+  test.use({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+
+  test('a crosshair tap uses the held plan when neighborhood loading fails', async ({ page, context }) => {
+    await page.goto('about:blank');
+    const neighborhood = Promise.withResolvers();
+    await page.route('**/maps/soi-62-neighborhood.json', async (route) => {
+      await neighborhood.promise;
+      await route.abort('failed');
+    }, { times: 1 });
+    try {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Draw plot' }).tap();
+      const plan = page.getByRole('group', { name: 'Draw a plot on the map' });
+      const tap = await plan.evaluate(async (node) => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const { x, y, width, height } = node.viewBox.baseVal;
+        const matrix = node.getScreenCTM();
+        const center = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(matrix);
+        const screen = { x: Math.round(center.x), y: Math.round(center.y) };
+        const expected = new DOMPoint(screen.x, screen.y).matrixTransform(matrix.inverse());
+        return { screen, expected: [expected.x, expected.y], top: node.getBoundingClientRect().top };
+      });
+      const touch = await context.newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [tap.screen] });
+      neighborhood.resolve();
+      await expect(page.getByText('Wider neighborhood unavailable. Plan and 3D show the smaller site extract.')).toBeVisible();
+      await expect.poll(() => plan.evaluate((node) => Number.parseFloat(getComputedStyle(node).getPropertyValue('--plan-top')))).toBeGreaterThan(tap.top);
+      expect(await plan.evaluate((node) => node.getBoundingClientRect().top)).toBe(tap.top);
+
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(page.getByText('Drawing · 1 corners', { exact: true })).toBeVisible();
+      const [x, y] = (await plan.locator(':scope > g:last-of-type > polyline').getAttribute('points')).split(',').map(Number);
+      expect(x).toBeCloseTo(tap.expected[0], 1);
+      expect(y).toBeCloseTo(tap.expected[1], 1);
+      await expect.poll(() => plan.evaluate((node) => node.getBoundingClientRect().top)).toBeGreaterThan(tap.top);
+    } finally {
+      neighborhood.resolve();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+  });
+});
