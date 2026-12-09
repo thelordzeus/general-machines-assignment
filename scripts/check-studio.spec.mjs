@@ -581,6 +581,12 @@ for (const mobile of [false, true]) {
       const tallerCard = page.locator('[data-concept="taller-condo"]');
       await expect(tallerCard.locator('.check-item.review').filter({ hasText: 'Fire escape and discharge' })).toHaveCount(1);
       await expect(tallerCard.locator('.check-item.review').filter({ hasText: 'Fire alarms on every floor' })).toHaveCount(1);
+      await nav('Sources');
+      const excerpt = page.getByRole('link', { name: 'Filed condo · Buildings A and B', exact: true });
+      await expect(excerpt).toHaveAttribute('href', '/sources/onep-46447-chapter-1-pp5-8.pdf');
+      const pdf = await page.request.get(await excerpt.getAttribute('href'));
+      expect(pdf.status()).toBe(200);
+      expect(pdf.headers()['content-type']).toContain('application/pdf');
       expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
     });
   });
@@ -606,6 +612,189 @@ async function drawReviewPlot(page, parcel, zoomOut = 0) {
   expect(response.status()).toBe(200);
   return response.json();
 }
+
+test('the no-fit warning passes the reported corner drag through to Plan', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
+  const parcel = [[-7, 20], [7, 20], [7, -40], [-7, -40]];
+  const drawn = page.waitForRequest((request) => request.url().endsWith('/api/evaluate'));
+  const result = await drawReviewPlot(page, parcel);
+  expect((await drawn).postDataJSON()).toEqual({ parcel, frontage: 0, roadWidth: 6, use: 'apartments', storeys: 3, floorHeight: 3.6, scale: 1 });
+  expect(result.tallerCondo.status).toBe('no-fit');
+  expect(result.tallerCondo.siteReview.waterNearby).toBe(false);
+  await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  const condo = page.locator('[data-concept="taller-condo"]');
+  await condo.getByRole('button', { name: 'View limits' }).click();
+  const warning = page.locator('.viewer-status-copy');
+  await expect(warning).toContainText('No fitting model');
+  await expect(warning).toContainText(result.tallerCondo.message);
+
+  const corner = page.getByRole('button', { name: 'Plot corner 1', exact: true });
+  const location = await corner.evaluate((node) => {
+    const { x, y } = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return { x, y, hitsPlan: !!document.elementFromPoint(x, y)?.closest('.plan-svg') };
+  });
+  expect(location.x).toBeCloseTo(397.12, 1);
+  expect(location.y).toBeCloseTo(184.8, 1);
+  expect(location.hitsPlan).toBe(true);
+
+  const edited = page.waitForResponse(isEvaluation);
+  await page.mouse.move(location.x, location.y);
+  await page.mouse.down();
+  await page.mouse.move(location.x + 28, location.y, { steps: 6 });
+  await page.mouse.up();
+  const response = await edited;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON().parcel).toEqual([[-2.21, 20], ...parcel.slice(1)]);
+  await expect(corner).toHaveAttribute('cx', '-2.21');
+  await expect(warning).toContainText('No fitting model');
+  await expect(condo.getByRole('button', { name: 'In view' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
+});
+
+test('switching to Detached house shows a fitting compact study and remembers the apartment Condo', async ({ page }) => {
+  await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  const picker = page.getByRole('group', { name: 'Choose a concept', exact: true });
+  const condo = picker.getByRole('button', { name: /Taller Condo/ });
+  const active = page.locator('.scene-label');
+  await condo.click();
+  await expect(active).toHaveText('Taller Condo');
+  await page.getByRole('link', { name: 'Inputs', exact: true }).click();
+  const use = page.getByLabel('Residential use', { exact: true });
+  const house = page.waitForResponse(isEvaluation);
+  await use.selectOption('house');
+  const response = await house;
+  expect(response.request().postDataJSON()).toMatchObject({ use: 'house', storeys: 2, floorHeight: 3.3, roadWidth: 6, scale: 1 });
+  const result = await response.json();
+  expect(result.tallerCondo.status).toBe('outside-profile');
+  expect(result.concepts.map(({ id }) => id)).toEqual(['courtyard', 'garden']);
+  await expect(active).toHaveText('Courtyard Wing');
+  await expect(condo).toBeDisabled();
+  await expect(condo).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('[data-concept="taller-condo"]')).toContainText('available for apartment scenarios');
+  await expect(page.locator('[data-concept="courtyard"] .concept-metrics')).toContainText('6.6 m');
+
+  await picker.getByRole('button', { name: 'Garden Bar', exact: true }).click();
+  await expect(active).toHaveText('Garden Bar');
+  await use.selectOption('apartments');
+  await expect(active).toHaveText('Taller Condo');
+  await expect(condo).toBeEnabled();
+  await expect(condo).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-concept="taller-condo"] .concept-metrics')).toContainText('22.95 m');
+});
+
+test('Condo Layout area distinguishes connected ground from the parking footprint cap', async ({ page }) => {
+  await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  const picker = page.getByRole('group', { name: 'Choose a concept', exact: true });
+  await picker.getByRole('button', { name: 'Taller Condo', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+  await page.getByRole('link', { name: 'Envelope', exact: true }).click();
+  await page.getByRole('button', { name: /Layout area/ }).click();
+  const reading = page.locator('#rule-reading');
+  for (const basis of ['Selected concept', 'Study example']) {
+    await page.getByRole('button', { name: basis, exact: true }).click();
+    await expect(reading.locator('dt')).toHaveText([
+      'Connected ground after paving', 'Floor plate used', 'Connected ground remaining', 'Modeled parking footprint cap', 'Margin under parking cap',
+    ]);
+    await expect(reading.locator('dd')).toHaveText(['2,721.82 m²', '749.97 m²', '1,971.85 m²', '750 m²', '0.03 m²']);
+    await expect(page.locator('.plan-svg [data-rule-overlay="ground"]')).toHaveCount(1);
+  }
+});
+
+test('keyboard picker activation keeps focus with the choices and cards still focus the viewer', async ({ page }) => {
+  await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+  await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  const picker = page.getByRole('group', { name: 'Choose a concept', exact: true });
+  const condo = picker.getByRole('button', { name: 'Taller Condo', exact: true });
+  const garden = picker.getByRole('button', { name: 'Garden Bar', exact: true });
+  await condo.focus();
+  await page.keyboard.press('Space');
+  await expect(condo).toHaveAttribute('aria-pressed', 'true');
+  await expect(condo).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(garden).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(garden).toHaveAttribute('aria-pressed', 'true');
+  await expect(garden).toBeFocused();
+
+  const viewer = page.getByRole('region', { name: 'Site model', exact: true });
+  const cardAction = page.locator('[data-concept="courtyard"]').getByRole('button', { name: 'Show in view', exact: true });
+  await cardAction.press('Enter');
+  await expect(viewer).toBeFocused();
+  await expect(page.locator('.scene-label')).toHaveText('Courtyard Wing');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.plan-svg')).toBeFocused();
+});
+
+test.describe('mobile response compatibility', () => {
+  test.use({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+
+  test.beforeEach(async ({ page }) => {
+    await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+    await page.getByRole('group', { name: 'Choose a concept', exact: true }).getByRole('button', { name: 'Taller Condo', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+    await page.getByRole('link', { name: 'Inputs', exact: true }).click();
+    const road = page.getByRole('spinbutton', { name: 'Road width' });
+    await road.fill('8');
+    await road.press('Enter');
+    await expect(page.locator('.setback-summary > div').first()).toContainText('2 m');
+    await expect(page.locator('.plan-handle')).toHaveCount(11);
+  });
+
+  test('an incomplete Condo response keeps the typed input and editable filed outline', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const road = page.getByRole('spinbutton', { name: 'Road width' });
+    const warning = page.locator('.viewer-status-copy');
+    for (const [width, incomplete] of [
+      ['7.25', () => ({ concepts: [] })],
+      ['7.5', (study) => ({ ...study, concepts: study.concepts.map(({ checks, ...concept }) => concept) })],
+    ]) {
+      await page.route(evaluateRoute, async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        await route.fulfill({ response, json: { ...json, tallerCondo: incomplete(json.tallerCondo) } });
+      }, { times: 1 });
+      const edited = page.waitForResponse(isEvaluation);
+      await road.fill(width);
+      expect((await edited).status()).toBe(200);
+      await expect(warning).toContainText('The rule server returned an incomplete result.');
+      await expect(road).toHaveValue(width);
+      await expect(road).toBeFocused();
+      await expect(page.locator('.plan-handle')).toHaveCount(11);
+    }
+    await road.fill('8.25');
+    await expect(page.locator('.setback-summary > div').first()).toContainText('2 m');
+    await expect(page.locator('[data-concept="taller-condo"]')).toHaveClass(/current-concept/);
+    expect(errors).toEqual([]);
+  });
+
+  test('an older response selects a compact model and explains Condo availability', async ({ page }) => {
+    await page.route(evaluateRoute, async (route) => {
+      const legacy = process.env.STUDIO_LEGACY_TEST_URL;
+      const response = await route.fetch(legacy ? { url: new URL('/api/evaluate', legacy).href } : {});
+      const json = await response.json();
+      delete json.tallerCondo;
+      for (const concept of json.concepts) delete concept.storeys;
+      await route.fulfill({ response, json });
+    }, { times: 1 });
+    const road = page.getByRole('spinbutton', { name: 'Road width' });
+    const edited = page.waitForResponse(isEvaluation);
+    await road.fill('7.25');
+    expect((await edited).status()).toBe(200);
+    await expect(road).toHaveValue('7.25');
+    await expect(page.locator('.plan-handle')).toHaveCount(11);
+    await expect(zoneBadge(page)).toHaveText('Yo.7-10');
+    await expect(page.locator('.setback-summary > div').first()).toContainText('2.4 m');
+    await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+    const condo = page.locator('[data-concept="taller-condo"]');
+    await expect(condo).toContainText('This evaluation includes compact studies only.');
+    await expect(condo.getByRole('button', { name: 'Unavailable' })).toBeDisabled();
+    const compact = page.locator('[data-concept="courtyard"]');
+    await expect(compact.getByRole('button', { name: 'In view' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(compact.getByText('3', { exact: true })).toBeVisible();
+  });
+});
 
 test('Taller Condo fits the reported drawn lot in either orientation', async ({ page }) => {
   const parcel = [[-5, 0], [5, 0], [5, -12], [17, -12], [17, -57], [-36, -57], [-36, -12], [-5, -12]];

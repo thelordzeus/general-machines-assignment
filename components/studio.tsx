@@ -11,6 +11,8 @@ import {
 import { classifyScheme, condoTarget, filedCondoBlocks, openingFacadeSpacing } from '@/lib/condo-rules';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { formatStudyHeight } from '@/lib/envelope-rules';
+import { readEvaluationResponse } from '@/lib/evaluation-response';
+import type { EvaluationResponse } from '@/lib/evaluation-response';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { filedSubjectBuildings, withFiledBuildingHeights } from '@/lib/map-display';
 import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
@@ -36,7 +38,7 @@ const filedCondo = classifyScheme(filedCondoBlocks, site.deedArea);
 const filedBlockSpacing = openingFacadeSpacing(filedCondoBlocks[0].roofHeight, filedCondoBlocks[1].roofHeight);
 
 type ScenarioResult = { scenario: Scenario } & (
-  | { data: Evaluation; error?: never }
+  | { data: EvaluationResponse; error?: never }
   | { data?: never; error: { title: string; message: string } }
 );
 
@@ -101,8 +103,8 @@ function hasRoadContinuationReview(concept: Concept | null) {
   return concept?.checks.some(({ id, status }) => id === 'road-continuation' && status === 'review') ?? false;
 }
 
-function ConceptPanel({ option, concept, reason, active, needsSiteReview, onSelect }: {
-  option: typeof conceptOptions[number]; concept: Concept | null; reason?: string; active: boolean; needsSiteReview: boolean; onSelect: () => void;
+function ConceptPanel({ option, concept, reason, active, selectable, needsSiteReview, onSelect }: {
+  option: typeof conceptOptions[number]; concept: Concept | null; reason?: string; active: boolean; selectable: boolean; needsSiteReview: boolean; onSelect: () => void;
 }) {
   const failures = concept?.checks.filter((check) => check.status === 'fail').length ?? 0;
   const passed = concept?.checks.filter((check) => check.status === 'pass').length ?? 0;
@@ -110,8 +112,8 @@ function ConceptPanel({ option, concept, reason, active, needsSiteReview, onSele
   return <article className={`concept-card ${active ? 'current-concept' : ''}`} data-concept={option.id}>
     <header className="concept-head">
       <h3>{option.name}</h3>
-      <button type="button" className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active}>
-        {active ? <><Check /> In view</> : <>{concept ? 'Show in view' : 'View limits'} <ArrowUpRight /></>}
+      <button type="button" className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active} disabled={!selectable}>
+        {active ? <><Check /> In view</> : selectable ? <>{concept ? 'Show in view' : 'View limits'} <ArrowUpRight /></> : 'Unavailable'}
       </button>
     </header>
     {concept ? <div hidden={!active}>
@@ -169,7 +171,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const [mapInset, setMapInset] = useState<Point>([0, 0]);
   const [planPadding, setPlanPadding] = useState<Point>([0, 0]);
-  const [active, setActive] = useState<Concept['id']>('courtyard');
+  const [compactChoice, setCompactChoice] = useState<Exclude<Concept['id'], 'taller-condo'>>('courtyard');
+  const [prefersCondo, setPrefersCondo] = useState(false);
   const [showEnvelope, setShowEnvelope] = useState(true);
   const [selectedRule, setSelectedRule] = useState<EnvelopeRuleId | null>(null);
   const [ruleBasis, setRuleBasis] = useState<RuleBasis>('example');
@@ -246,13 +249,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(scenario), signal: controller.signal,
         });
-        const data = await response.json().catch(() => null);
+        const payload: unknown = await response.json().catch(() => null);
         if (controller.signal.aborted) return;
-        if (response.ok && Array.isArray(data?.concepts)) {
+        const data = response.ok ? readEvaluationResponse(payload, scenario.storeys) : null;
+        if (data) {
           setResult({ scenario, data });
         } else {
           const invalidOutline = response.status === 422 && !isSimpleParcel(scenario.parcel);
-          const message = typeof data?.error === 'string' ? data.error : 'The scenario could not be evaluated.';
+          const message = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
+            ? payload.error : response.ok && payload !== null ? 'The rule server returned an incomplete result.' : 'The scenario could not be evaluated.';
           setResult({ scenario, error: {
             title: invalidOutline ? 'Outline needs attention' : 'Evaluation unavailable',
             message: `${message} ${invalidOutline ? 'Edit the outline to retry.' : 'Change an input to retry.'}`,
@@ -271,12 +276,21 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const current = scenario === initialScenario ? { scenario, data: initialEvaluation } : result.scenario === scenario ? result : null;
   const assessment = draft ? null : current?.data ?? null;
   const tallerStudy = assessment?.tallerCondo;
-  const evaluation = (active === 'taller-condo' ? tallerStudy : assessment) ?? null;
-  const concept = evaluation?.concepts.find(({ id }) => id === active) ?? evaluation?.concepts[0] ?? null;
-  const fittingCount = (assessment?.concepts.length ?? 0) + (tallerStudy?.concepts.length ?? 0);
+  const apartments = scenario.use === 'apartments';
+  const condoSelectable = apartments && !!tallerStudy && tallerStudy.status !== 'outside-profile';
+  const condoSelected = apartments && prefersCondo && (!assessment || condoSelectable);
+  const evaluation = condoSelected ? tallerStudy ?? null : assessment;
+  const preferredChoice = condoSelected ? 'taller-condo' : compactChoice;
+  const concept = evaluation?.concepts.find(({ id }) => id === preferredChoice) ?? evaluation?.concepts[0] ?? null;
+  const selectedChoice = concept?.id ?? (condoSelected ? 'taller-condo' : null);
+  const condoConcept = condoSelectable ? tallerStudy?.concepts[0] ?? null : null;
+  const condoReason = apartments ? tallerStudy?.message ?? 'This evaluation includes compact studies only.'
+    : 'Taller Condo is available for apartment scenarios.';
+  const fittingCount = (assessment?.concepts.length ?? 0) + Number(!!condoConcept);
   const choices = assessment ? conceptOptions.flatMap((option) => {
-    const item = option.id === 'taller-condo' ? tallerStudy?.concepts[0] : assessment.concepts.find(({ id }) => id === option.id);
-    return item || option.id === 'taller-condo' ? [{ option, concept: item ?? null }] : [];
+    const isCondo = option.id === 'taller-condo';
+    const item = isCondo ? condoConcept : assessment.concepts.find(({ id }) => id === option.id);
+    return item || isCondo ? [{ option, concept: item ?? null, selectable: !isCondo || condoSelectable }] : [];
   }) : [];
   const allowance = concept?.allowance;
   const minimumOpen = allowance?.minimumOpenArea ?? evaluation?.explanation?.rules['open-space'].example.limit;
@@ -299,10 +313,13 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const problem = draftError || failure?.message || evaluation?.message;
   const noFit = evaluation && evaluation.status !== 'ready';
 
-  function showConcept(id: Concept['id']) {
-    setActive(id);
-    viewer.current?.focus({ preventScroll: true });
-    setSheetExpanded(false);
+  function selectConcept(id: Concept['id'], focusViewer: boolean) {
+    if (apartments) setPrefersCondo(id === 'taller-condo');
+    if (id !== 'taller-condo') setCompactChoice(id);
+    if (focusViewer) {
+      viewer.current?.focus({ preventScroll: true });
+      setSheetExpanded(false);
+    }
   }
 
   function change<K extends keyof Scenario>(key: K, value: Scenario[K]) {
@@ -528,7 +545,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       </div>
 
       <div className="map-bottom" ref={mapBottom}>
-        {!exploring && <div className={`scene-label map-glass ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : active === 'taller-condo' ? 'Taller Condo' : 'Plot boundary')}</div>}
+        {!exploring && <div className={`scene-label map-glass ${concept ? (needsSiteReview ? 'review' : 'fitting') : ''}`}><span className="scene-label-dot" />{concept?.name ?? (draft ? 'New outline' : condoSelected ? 'Taller Condo' : 'Plot boundary')}</div>}
         {view === '3d' ? <p className="scene-guide" id="orbit-instructions">{exploring ? 'Drag to pan · Scroll or pinch to zoom' : <>
           <span className="mouse-guide">Drag to orbit · Right-drag to pan · Scroll to zoom</span>
           <span className="touch-guide">Drag to orbit · Pinch to zoom</span>
@@ -667,15 +684,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
         {!fittingCount && <div className="card concept-placeholder">{failureFeedback ?? (draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating concepts…' : 'No fitting concepts to show.')}</div>}
         {choices.length > 1 && <div className="segmented concept-picker" role="group" aria-label="Choose a concept">
-          {choices.map(({ option, concept: choice }) => <button type="button" key={option.id}
-            aria-pressed={(concept?.id ?? active) === option.id} onClick={() => showConcept(option.id)}>
-            {option.name}{!choice && <span className="concept-unavailable">{tallerStudy?.status === 'no-fit' ? 'No fit' : 'Unavailable'}</span>}
+          {choices.map(({ option, concept: choice, selectable }) => <button type="button" key={option.id} disabled={!selectable}
+            aria-pressed={selectedChoice === option.id} onClick={(event) => selectConcept(option.id, event.detail > 0)}>
+            {option.name}{!choice && <span className="concept-unavailable">{selectable && tallerStudy?.status === 'no-fit' ? 'No fit' : 'Unavailable'}</span>}
           </button>)}
         </div>}
         {choices.length > 0 && <div className="concept-grid">
-          {choices.map(({ option, concept: choice }) => <ConceptPanel key={option.id} option={option} concept={choice}
-            reason={tallerStudy?.message} active={(concept?.id ?? active) === option.id}
-            needsSiteReview={needsParcelReview || hasRoadContinuationReview(choice)} onSelect={() => showConcept(option.id)} />)}
+          {choices.map(({ option, concept: choice, selectable }) => <ConceptPanel key={option.id} option={option} concept={choice} selectable={selectable}
+            reason={option.id === 'taller-condo' ? condoReason : undefined} active={selectedChoice === option.id}
+            needsSiteReview={needsParcelReview || hasRoadContinuationReview(choice)} onSelect={() => selectConcept(option.id, true)} />)}
         </div>}
       </section>
 
