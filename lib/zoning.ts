@@ -8,7 +8,7 @@ import {
   areaOf, bounds, dot, edges, frontageRun, halfPlane, isSimpleParcel, length, maxCoordinate, maxParcelCorners,
   minus, multiply, plus, ringRegion, segmentClearance, setbackBuffer, signedArea,
 } from './geometry';
-import { filedParcel, site, sources } from './site';
+import { isFiledParcel, site, sources } from './site';
 import type {
   Check, Concept, ConceptExplanation, ElevatedPoint, EnvelopeExplanation, Evaluation, FootprintRuleId, HeightPlane,
   MassingAllowance, OpenSpaceTest, Point, Region, Ring, RuleReading, RuleResult, RuleResults, Scenario, SiteContext,
@@ -197,8 +197,7 @@ export function evaluate(input: Scenario): Evaluation {
   const heightAt = (depth: number) => streetHeightSlope * (roadWidth + depth);
   const localStreet = street.map(toLocal);
   if (!forward) localStreet.reverse();
-  const parcelFiled = parcel.length === filedParcel.length
-    && parcel.every(([x, y], index) => x === filedParcel[index][0] && y === filedParcel[index][1]);
+  const parcelFiled = isFiledParcel(parcel);
   const geometryFiled = frontage === 0 && parcelFiled;
   const roadFiled = geometryFiled && roadWidth === site.frontageWidth;
   const road: Evaluation['road'] = {

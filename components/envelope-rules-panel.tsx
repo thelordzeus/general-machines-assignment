@@ -1,4 +1,5 @@
 import { ArrowUpRight, Layers3 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { envelopeRuleIds, envelopeRules, ruleStatusLabel } from '@/lib/envelope-rules';
 import type { Concept, EnvelopeRuleId, Evaluation, OpenSpaceTest, RuleBasis } from '@/lib/types';
 
@@ -17,13 +18,13 @@ export function OpenSpaceBreakdown({ tests }: { tests: OpenSpaceTest[] }) {
   </div>;
 }
 
-export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pending, error, drawing, onSelect, onBasis }: {
+export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pending, failureFeedback, drawing, onSelect, onBasis }: {
   evaluation: Evaluation | null;
   concept: Concept | null;
   selected: EnvelopeRuleId | null;
   basis: RuleBasis;
   pending: boolean;
-  error?: string;
+  failureFeedback?: ReactNode;
   drawing: boolean;
   onSelect: (id: EnvelopeRuleId | null) => void;
   onBasis: (basis: RuleBasis) => void;
@@ -99,6 +100,6 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
           </div>
         </>}
       </div>
-    </div> : <p className="rule-panel-empty">{drawing ? 'Finish the plot outline to see its limits.' : pending ? 'Updating rules…' : error ? `Rule evaluation unavailable. ${error}` : evaluation?.message ?? 'Rules are unavailable for the current outline.'}</p>}
+    </div> : <p className="rule-panel-empty">{failureFeedback ?? (drawing ? 'Finish the plot outline to see its limits.' : pending ? 'Updating rules…' : evaluation?.message ?? 'Rules are unavailable for the current outline.')}</p>}
   </section>;
 }

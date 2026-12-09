@@ -17,6 +17,8 @@ Use Node.js 22 or later within the range in `package.json`. Run `npm run typeche
 
 With the server running, `npm run test:scenarios` checks the geometry and zoning regressions. Pass a deployment URL after `--` to run the same checks against that deployment.
 
+Run `npx playwright install chromium` once, then `npm run test:studio` against the running app to check Studio interactions at 1440 × 900. Set `STUDIO_TEST_URL` for a different local URL or `STUDIO_TEST_CHANNEL=chrome` to use installed Chrome.
+
 Run `npm run data:refresh -- --neighborhood` to refresh the display-only BMA neighborhood asset. The evaluation API uses the separately stored site evidence extract.
 
 [HANDOFF.md](HANDOFF.md) contains the paste-ready brief, official source links, rule scope and open survey items.
