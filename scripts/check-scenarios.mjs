@@ -1174,6 +1174,15 @@ for (const [name, parcel, verify] of [
   });
 }
 
+await scenario('Mapped water in a rear court and its extended approach requires review',
+  rearCourtParcel.map(([x, y]) => [x - 20, y - 44]), {}, (result, input) => {
+    const condo = verifyFlagLotFrontage(result, input, 'review');
+    const aisleEnd = input.parcel[0][1] - Math.min(...condo.accessLane.map(([, y]) => y));
+    assert.ok(aisleEnd > 32, 'The aisle extends beyond the parking pocket');
+    const court = condo.checks.find(({ id }) => id === 'front-court');
+    assert.match(court.value, /Mapped water overlaps .* of the court and .* of the road-to-court approach/);
+  });
+
 const pinchedCourtParcel = rearCourtParcel.map(([x, y]) =>
   [Math.abs(x) === 3 && (y === -17.4 || y === -32) ? Math.sign(x) * 2.9 : x, y]);
 await scenario('A neck narrower than the aisle blocks the rear court', pinchedCourtParcel, {}, (result) => {
