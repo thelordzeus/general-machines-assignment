@@ -37,6 +37,9 @@ const mirroredCondoLots = [
 ];
 const notch = [[-42, 6], [42, 6], [42, 1], [25, 1], [25, -1], [42, -1], [42, -64], [-42, -64]];
 const notchedCondoLot = [[-10.5, 0], [10.5, 0], [10.5, -23], [3.5, -23], [3.5, -26], [10.5, -26], [10.5, -33], [-10.5, -33]];
+const delayedParkingLot = [[-7.9, 0], [7.9, 0], [7.9, -60], [-7.9, -60]];
+const shortParkingLot = [[-7.9, 0], [7.9, 0], [7.9, -1], [28, -1], [28, -6], [7.9, -6], [7.9, -49],
+  [-7.9, -49], [-7.9, -6], [-28, -6], [-28, -1], [-7.9, -1]];
 const complexCondoLot = [[-42, 0], [42, 0], ...Array.from({ length: 254 }, (_, i) =>
   [42 - 84 * i / 253, -64 + 3 * Math.sin(i * 2.31)])];
 const brokenDrive = [[-42, 0], [42, 0], [42, -2], [25, -2], [25, -4], [42, -4], [42, -64], [-42, -64]];
@@ -931,7 +934,11 @@ const localServer = ['127.0.0.1', '[::1]', 'localhost'].includes(endpoint.hostna
 await Promise.all([complexEvaluation, localServer ? verifyConcurrentRequests() : Promise.resolve()]);
 
 for (const [index, parcel] of mirroredCondoLots.entries()) {
-  const restored = await scenario(`Taller Condo finds the previously missed layout on flag lot ${index + 1}`, parcel, {}, verifyFlagLotFrontage);
+  const priorArea = [1_319.79, 2_159.79, 2_519.76, 3_359.76, 3_239.76][index];
+  const restored = await scenario(`Taller Condo finds the previously missed layout on flag lot ${index + 1}`, parcel, {}, (result, input) => {
+    const condo = verifyFlagLotFrontage(result, input);
+    assert.ok(condo.floorArea >= priorArea - tolerance, 'The recovered flag-lot fit retains at least its prior gross area');
+  });
   const mirrored = parcel.map(([x, y]) => [-x, y]);
   await scenario(`Taller Condo retains the height, size and parking on mirrored flag lot ${index + 1}`, mirrored, {}, (result, input) => {
     const condo = verifyFlagLotFrontage(result, input);
@@ -941,6 +948,43 @@ for (const [index, parcel] of mirroredCondoLots.entries()) {
     closeTo(condo.floorArea, expected.floorArea, 'Mirroring preserves gross floor area');
   });
 }
+
+for (const sign of [1, -1]) {
+  await scenario(`Delayed parking row on a 15.8 m frontage${sign === -1 ? ' (reflected)' : ''}`,
+    delayedParkingLot.map(([x, y]) => [sign * x, y]), {}, (result, input) => {
+      const condo = verifyFlagLotFrontage(result, input);
+      assert.equal(condo.storeys, 8);
+      assert.equal(condo.height, 22.95);
+      assert.ok(condo.floorArea >= 1_007.68 - tolerance, 'The fitted plate retains at least the area of the delayed-row witness');
+      const deepestBay = Math.min(...condo.parking.flat().map(([, y]) => y));
+      const aisleEnd = Math.min(...condo.accessLane.map(([, y]) => y));
+      assert.ok(deepestBay - aisleEnd >= 2 - tolerance, 'The continuous aisle includes the two-metre tail');
+    });
+}
+
+await scenario('A shorter parcel seats a parking row beyond the street-facing plate', shortParkingLot, {}, (result, input) => {
+  const condo = verifyFlagLotFrontage(result, input);
+  assert.equal(condo.storeys, 8);
+  assert.ok(condo.floorArea >= 1_007.68 - tolerance);
+  const rowStarts = new Map();
+  for (const bay of condo.parking) {
+    const x = Math.min(...bay.map(([x]) => x));
+    const depth = Math.min(...bay.map(([, y]) => -y));
+    rowStarts.set(x, Math.min(rowStarts.get(x) ?? Infinity, depth));
+  }
+  assert.ok(Math.max(...rowStarts.values()) >= 24.4 - tolerance);
+});
+
+await scenario('Taller Condo mass clears the raw aisle on a 28 by 30 m plot',
+  [[-14, 0], [14, 0], [14, -30], [-14, -30]], {}, (result, input) => {
+    const condo = verifyFlagLotFrontage(result, input);
+    const commonSpan = (axis) => {
+      const plate = condo.footprint.map((point) => point[axis]);
+      const aisle = condo.accessLane.map((point) => point[axis]);
+      return Math.max(0, Math.min(Math.max(...plate), Math.max(...aisle)) - Math.max(Math.min(...plate), Math.min(...aisle)));
+    };
+    assert.ok(commonSpan(0) * commonSpan(1) < 1e-9, 'The raw plate and aisle must have zero overlap before clipping');
+  });
 
 await scenario('A driveway 5 m from a mapped junction needs survey review',
   filedDeed.map(([x, y]) => [x + 40, y]), {}, (result, input) => {

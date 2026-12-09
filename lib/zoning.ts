@@ -8,7 +8,7 @@ import {
 } from './condo-rules';
 import { envelopeRules, footprintRuleIds, formatStudyHeight } from './envelope-rules';
 import {
-  aisleWidth, designs, filedParking, fitCondoPlate, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayoutSearch, surfaceBayUpperBound,
+  aisleWidth, designs, filedParking, fitCondoPlate, fitCondoPlateNearStreet, fitPlates, frontageOpening, noParking, parkingAisle, parkingLayoutSearch, surfaceBayUpperBound,
 } from './fitting';
 import type { ParkingLayout } from './fitting';
 import {
@@ -695,39 +695,73 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const minimumBays = parkingBayMinimum(true, minimumPlate * storeys, 0);
     const maximumBays = Math.min(surfaceBayUpperBound(localPlot), parkingBayMinimum(true, maximumPlate * storeys, 0), roadWidth < 6 ? 14 : Infinity);
     const localGround = buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
-    let best: { footprint: Ring; layout: ParkingLayout; access: CondoFrontage; plateArea: number } | null = null;
+    let placed: Concept | null = null;
     let foundAisle = false;
+
+    function tryLayout(layout: ParkingLayout, maximum: number, laterRows = false) {
+      const accessLane = layout.lane;
+      if (!accessLane) return null;
+      foundAisle = true;
+      const minimum = Math.max(minimumPlate, (placed?.footprintArea ?? 0) + 0.002);
+      const plantingCap = plotArea - 2 * areaOf(layout.paving);
+      if (Math.min(maximum, plantingCap) - 0.03 < minimum) return null;
+      const available = subtract(localGround, layout.paving);
+      const cap = Math.min(maximum, plantingCap, areaOf(available)) - 0.03;
+      if (cap < minimum) return null;
+      const lane = bounds(accessLane);
+      const bayBounds = layout.bays.map(bounds);
+      const frontageFor = (plate: Ring) => condoFrontage(plate, localPlot, accessLane, bayBounds, localStreet);
+      const accepts = (trial: Ring) => {
+        const access = frontageFor(trial);
+        return laterRows ? access?.kind === 'street' : access !== null;
+      };
+      const plate = laterRows ? fitCondoPlateNearStreet(available, minimum, cap, lane, frontageLength, accepts)
+        : fitCondoPlate(available, minimum, cap, lane, accepts);
+      const access = plate && frontageFor(plate);
+      return plate && access ? candidate(condoDesign, plate.map(toWorld), toWorldLayout(layout), null, access) : null;
+    }
 
     for (let bays = maximumBays; bays >= minimumBays; bays--) {
       const parkingPlate = bays * largeBuildingParkingAreaPerBay / storeys;
       const largestWithBays = Math.min(maximumPlate, parkingPlate);
-      if (best && largestWithBays <= best.plateArea + 0.03) break;
+      if (placed && largestWithBays <= placed.footprintArea + 0.03) break;
       for (const layout of layoutsFor(bays)) {
-        const accessLane = layout.lane;
-        if (!accessLane) continue;
-        foundAisle = true;
-        const bayBounds = layout.bays.map(bounds);
-        const frontageFor = (plate: Ring) => condoFrontage(plate, localPlot, accessLane, bayBounds, localStreet);
-        const available = subtract(localGround, layout.paving);
-        const cap = footprintCap(plotArea, Math.min(areaOf(available), parkingPlate), areaOf(layout.paving), storeys, profileFloorArea);
-        const plate = fitCondoPlate(available, Math.max(minimumPlate, (best?.plateArea ?? 0) + 0.002), cap.area - 0.03,
-          (trial) => frontageFor(trial) !== null);
-        if (plate) {
-          const access = frontageFor(plate);
-          if (access) best = { footprint: plate, layout, access, plateArea: Math.abs(signedArea(plate)) };
-        }
+        placed = tryLayout(layout, largestWithBays) ?? placed;
         // A later offset or stall split can be the first usable frontage.
         // Stop at the area bound after allowing for the fitting margin.
-        if (best && best.plateArea >= largestWithBays - 0.05) break;
+        if (placed && placed.footprintArea >= largestWithBays - 0.05) break;
       }
     }
 
-    const placed = best && candidate(condoDesign, best.footprint.map(toWorld), toWorldLayout(best.layout), null, best.access);
+    if (!placed && foundAisle) {
+      const ground = bounds(localGround.flat(2));
+      const nearStreet = ground.bottom <= 20 ? intersect(localGround,
+        ringRegion(rectangle(ground.left, ground.bottom, ground.right, 20 + epsilon))) : [];
+      const { left, right } = bounds(nearStreet.flat(2));
+      // A plate within the street-facing reach is at most three times as deep
+      // as it is wide. The span of all near-street ground bounds that width.
+      const streetWidth = nearStreet.length ? right - left + epsilon : 0;
+      const streetPlateCap = Math.min(maximumPlate, 3 * streetWidth ** 2);
+      const streetBayCap = Math.min(maximumBays, parkingBayMinimum(true, streetPlateCap * storeys, 0));
+      // Bound the added work at each bay count and stop once the parking cap
+      // for the remaining counts cannot improve the checked plate.
+      for (let bays = streetBayCap; bays >= minimumBays; bays--) {
+        const largestWithBays = Math.min(streetPlateCap, bays * largeBuildingParkingAreaPerBay / storeys);
+        if (largestWithBays < minimumPlate) break;
+        if (placed && largestWithBays <= placed.footprintArea + 0.03) break;
+        const budget = { maximum: (plotArea - minimumPlate - 0.03) / 2, target: (plotArea - largestWithBays) / 2 };
+        let attempts = 0;
+        for (const layout of layoutsFor(bays, budget)) {
+          placed = tryLayout(layout, largestWithBays, true) ?? placed;
+          if ((placed && placed.footprintArea >= largestWithBays - 0.05) || ++attempts >= 24) break;
+        }
+      }
+    }
     if (!placed) {
       const message = minimumBays >= 15 && roadWidth < 6
         ? 'The modeled road is below 6 m. The required parking count needs a 6 m public approach to a wider road.'
-        : !foundAisle ? `No continuous 6 m drive aisle and at least ${minimumBays} surface bays fit at this frontage.`
-          : 'Surface parking leaves too little qualifying space for a large-building plate with a street-facing façade or connected front court.';
+        : !foundAisle ? `The search found no continuous 6 m drive aisle with at least ${minimumBays} surface bays at this frontage.`
+          : 'The search found no qualifying large-building plate with surface parking and a street-facing façade or connected front court.';
       return { ...result, message };
     }
     return {
