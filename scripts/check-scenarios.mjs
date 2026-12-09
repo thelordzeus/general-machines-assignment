@@ -294,7 +294,29 @@ await scenario('65-corner plot is accepted', Array.from({ length: 65 }, (_, i) =
   const angle = i * Math.PI * 2 / 65;
   return [30 * Math.cos(angle), 30 * Math.sin(angle) - 34];
 }), {}, (result) => assert.notEqual(result.status, 'outside-zone'));
-await scenario('Crossing edges', [[-20, 0], [20, -32], [-20, -32], [20, 0]], {}, (result) => assert.ok(result.error), 422);
+
+for (const frontage of [-1, rectangle.length]) {
+  await scenario(`Out-of-range frontage index ${frontage}`, rectangle, { frontage }, (result) => {
+    assert.deepEqual(result, { error: 'Frontage index is out of range for this plot.' });
+  }, 422);
+}
+
+function verifyMinimumEdge(result) {
+  assert.equal(result.status, 'ready');
+  assert.equal(result.area, 400);
+  assert.equal(result.frontageLength, 20);
+}
+
+await scenario('Nominal 0.20 m edge', [[0, 0], [0.2, 0], [20, 0], [20, -20], [0, -20]], {}, verifyMinimumEdge);
+await scenario('Nominal 0.20 m edge shifted 10 m west',
+  [[-10, 0], [-9.8, 0], [10, 0], [10, -20], [-10, -20]], {}, verifyMinimumEdge);
+
+const verifyOutlineError = (result) => assert.deepEqual(result, {
+  error: 'Draw a plot with distinct corners, no crossing edges and at least 25 m².',
+});
+await scenario('Shifted 0.199999 m edge', [[-10, 0], [-9.800001, 0], [10, 0], [10, -20], [-10, -20]], {}, verifyOutlineError, 422);
+await scenario('Repeated corner', [[0, 0], [0, 0], [20, 0], [20, -20], [0, -20]], {}, verifyOutlineError, 422);
+await scenario('Crossing edges', [[-20, 0], [20, -32], [-20, -32], [20, 0]], {}, verifyOutlineError, 422);
 await scenario('Out-of-range width', rectangle, { roadWidth: 41 }, (result) => assert.ok(result.error), 422);
 
 function verifyRuleGeometry(result, input) {

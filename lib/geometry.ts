@@ -103,7 +103,8 @@ function segmentsCross(a: Point, b: Point, c: Point, d: Point) {
 export function isSimpleParcel(ring: Ring) {
   const sides = edges(ring);
   return Math.abs(signedArea(ring)) >= 25 && sides.every(([a, b], i) => {
-    if (length(minus(a, b)) < 0.2) return false;
+    // Subtracting shifted coordinates can round a nominal 0.20 m edge down.
+    if (length(minus(a, b)) < 0.2 - tolerance) return false;
     const previous = ring[(i - 1 + ring.length) % ring.length];
     const incoming = minus(a, previous);
     const outgoing = minus(b, a);
