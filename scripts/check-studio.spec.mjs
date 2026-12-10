@@ -288,6 +288,7 @@ test('the road metric uses assumptions for a changed frontage and a new pond plo
   expect(response.request().postDataJSON().parcel).toEqual([[-37.99, -78.04], [-11.9, -78.04], [-11.9, -103.1], [-37.99, -103.1]]);
   expect((await response.json()).mode).toBe('scenario');
   await expect(page.locator('.viewer-status-copy')).toContainText('BMA water covers 653.8 m² of this plot');
+  await expect(page.locator('.viewer-status')).toHaveClass(/viewer-warning/);
   await expect(page.getByText('Reference deed 3128', { exact: true })).toBeVisible();
   await expect.soft(width.locator('dt')).toHaveText('Assumed road width');
   await expect(width.locator('dd')).toHaveText('6.00 m');
@@ -592,7 +593,13 @@ for (const mobile of [false, true]) {
       ];
       await expect(model).toBeVisible();
       await expect(selected).toHaveText(names[0]);
+      const mapStatus = page.locator('.viewer-status');
+      await expect(mapStatus.getByText('3 fitting concepts', { exact: true })).toBeVisible();
+      await expect(mapStatus).not.toHaveClass(/viewer-warning/);
+      await expect(mapStatus).not.toContainText('Nearby mapped water');
       await nav('Concepts');
+      const waterReview = page.locator('[data-concept="courtyard"] .check-item.review').filter({ hasText: 'Water boundary and setback' });
+      await expect(waterReview).toBeVisible();
       await expect(picker.getByRole('button')).toHaveText(names);
       await expect(page.locator('.concept-card h3')).toHaveText(names);
       const view = page.viewportSize();
@@ -676,6 +683,17 @@ async function drawReviewPlot(page, parcel, zoomOut = 0) {
   expect(response.status()).toBe(200);
   return response.json();
 }
+
+test('partial map coverage still shows its own banner', async ({ page }) => {
+  const parcel = [[110, -20], [180, -20], [180, -55], [110, -55]];
+  const result = await drawReviewPlot(page, parcel, 5);
+  expect(result.siteReview.mapCoverage).toBe('partial');
+  expect(result.status).toBe('ready');
+  const mapStatus = page.locator('.viewer-status');
+  await expect(mapStatus.getByText('Site review required', { exact: true })).toBeVisible();
+  await expect(mapStatus).toContainText('Partial BMA map coverage');
+  await expect(mapStatus).toHaveClass(/viewer-warning/);
+});
 
 const noFitWarningParcel = [[-7, 20], [7, 20], [7, 18], [5, 18], [5, -40], [-7, -40]];
 

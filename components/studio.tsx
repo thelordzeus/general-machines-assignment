@@ -301,8 +301,10 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
   const waterNearby = evaluation?.siteReview.waterNearby ?? false;
   const mapCoverage = evaluation?.siteReview.mapCoverage;
-  const needsParcelReview = waterOverlapArea > 0 || waterNearby || mapCoverage === 'outside' || mapCoverage === 'partial';
-  const needsSiteReview = needsParcelReview || hasRoadContinuationReview(concept);
+  const hasMappedSiteWarning = waterOverlapArea > 0 || mapCoverage === 'outside' || mapCoverage === 'partial';
+  const showSiteReviewWarning = hasMappedSiteWarning || hasRoadContinuationReview(concept);
+  const needsParcelReview = hasMappedSiteWarning || waterNearby;
+  const needsSiteReview = showSiteReviewWarning || waterNearby;
   const filedOutline = isFiledParcel(scenario.parcel);
   const filedRoad = !draft && filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
   const outsideZone = evaluation?.status === 'outside-zone';
@@ -536,16 +538,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             <a href={filedSubjectBuildings.source} target="_blank" rel="noreferrer">ONEP filing</a></span>
           {neighborhood === undefined && <span>Loading the wider neighborhood. Showing the smaller site extract.</span>}
           {neighborhood === null && <span>Wider neighborhood unavailable. Showing the smaller site extract and its reduced coverage.</span>}
-        </div> : <div className={`viewer-status map-glass ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
+        </div> : <div className={`viewer-status map-glass ${problem || noFit || showSiteReviewWarning ? 'viewer-warning' : ''}`}>
           <div className="viewer-status-copy" role={failure || draftError ? 'alert' : 'status'}>
             <strong>{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : failure ? failure.title
               : outsideZone ? 'Outside the supported zone' : noFit ? 'No fitting model'
-              : needsSiteReview ? 'Site review required' : `${fittingCount} fitting ${fittingCount === 1 ? 'concept' : 'concepts'}`}</strong>
+              : showSiteReviewWarning ? 'Site review required' : `${fittingCount} fitting ${fittingCount === 1 ? 'concept' : 'concepts'}`}</strong>
             {problem && <p>{problem}</p>}
             {webglError && <p role="status">{webglError === 'webgl-context-lost' ? 'The browser lost its 3D graphics context.' : '3D graphics are unavailable in this browser.'} Plan editing remains available. 3D and Explore are disabled; reload to retry.</p>}
             {neighborhood === null && <p>Wider neighborhood unavailable. Plan and 3D show the smaller site extract.</p>}
             {waterOverlapArea > 0 && <p><strong>Mapped water overlap.</strong> BMA water covers {format.format(waterOverlapArea)} m² of this plot. Verify the water boundary and legal status.</p>}
-            {waterNearby && waterOverlapArea === 0 && <p className="water-warning"><strong>Nearby mapped water.</strong><span> Verify the public-water status, legal boundary and applicable setbacks. The screening distance is not a legal setback.</span></p>}
             {mapCoverage === 'outside' && <p><strong>Outside loaded BMA map coverage.</strong> This plot is beyond the extract used for site checks. Verify local conditions separately.</p>}
             {mapCoverage === 'partial' && <p><strong>Partial BMA map coverage.</strong> Part of the plot extends beyond the extract used for site checks.</p>}
             {draft && !problem && <p>Tap the map to add corners. The first straight side sets the frontage.</p>}

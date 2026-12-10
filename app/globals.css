@@ -107,7 +107,7 @@ svg { flex-shrink: 0; }
 .handheld-plan .compact-map-controls { display: block; }
 .handheld-plan .plan-scene { right: calc(var(--map-right) + 64px); }
 .compact-plan .project-panel.sheet-expanded { max-height: 44dvh; }
-.handheld-plan .map-top .water-warning, .handheld-plan .map-bottom .viewer-footer { display: none; }
+.handheld-plan .map-bottom .viewer-footer { display: none; }
 
 .project-panel {
   position: absolute;
