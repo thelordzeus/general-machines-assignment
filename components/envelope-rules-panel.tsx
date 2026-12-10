@@ -49,7 +49,7 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
   return <section className="card rule-panel" aria-labelledby="rule-panel-title" aria-busy={pending}>
     <header className="panel-heading">
       <div className="panel-title"><Layers3 /><h2 id="rule-panel-title">What limits this study?</h2></div>
-      {shape && <button type="button" className="button combined-rule" aria-pressed={selected === null} onClick={() => onSelect(null)}>Combined</button>}
+      {shape && <button type="button" data-usage="combined-rules" className="button combined-rule" aria-pressed={selected === null} onClick={() => onSelect(null)}>Combined</button>}
     </header>
     {shape && rules ? <div className="rule-panel-body">
       {concept && allowance ? <div className="rule-lead">
@@ -68,8 +68,8 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
       </dl>
       {concept && <>
         <div className="segmented rule-basis" role="group" aria-label="Rule measurements describe">
-          <button type="button" aria-pressed={basis === 'example'} onClick={() => onBasis('example')}>Study example</button>
-          <button type="button" aria-pressed={basis === 'concept'} aria-describedby={basis === 'concept' ? 'rule-basis-note' : undefined}
+          <button type="button" data-usage="study-example" aria-pressed={basis === 'example'} onClick={() => onBasis('example')}>Study example</button>
+          <button type="button" data-usage="selected-concept" aria-pressed={basis === 'concept'} aria-describedby={basis === 'concept' ? 'rule-basis-note' : undefined}
             onClick={() => onBasis('concept')}>Selected concept</button>
         </div>
         {basis === 'concept' && <p className="rule-basis-note" id="rule-basis-note">
@@ -78,7 +78,7 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
       </>}
       <div className="rule-options" role="group" aria-label="Envelope rules">
         {envelopeRuleIds.map((id) => <button type="button" key={id} aria-pressed={selected === id}
-          aria-controls="rule-reading" data-rule={id} data-status={rules[id].status} onClick={() => onSelect(id)}>
+          aria-controls="rule-reading" data-usage={`rule-${id}`} data-rule={id} data-status={rules[id].status} onClick={() => onSelect(id)}>
           <span className="rule-option-name">{envelopeRules[id].shortName}</span>
           <span className="rule-option-status">{ruleStatusLabel[rules[id].status]}</span>
         </button>)}

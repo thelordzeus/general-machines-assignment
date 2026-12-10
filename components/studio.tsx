@@ -113,7 +113,7 @@ function ConceptPanel({ option, concept, reason, active, selectable, needsSiteRe
   return <article className={`concept-card ${active ? 'current-concept' : ''}`} data-concept={option.id}>
     <header className="concept-head">
       <h3>{option.name}</h3>
-      <button type="button" className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active} disabled={!selectable}>
+      <button type="button" data-usage={`concept-${option.id}`} className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active} disabled={!selectable}>
         {active ? <><Check /> In view</> : selectable ? <>{concept ? 'Show in view' : 'View limits'} <ArrowUpRight /></> : 'Unavailable'}
       </button>
     </header>
@@ -522,11 +522,11 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       <div className={draft ? 'map-top is-drawing' : 'map-top'} ref={mapTop}>
         <a className="map-brand map-glass" href="/" aria-label="Bangkok Envelope home"><span className="brand-mark"><Layers3 /></span><span>Bangkok Envelope</span></a>
         <div className="map-toolbar map-glass" role="group" aria-label="Site view">
-          {exploring ? <button type="button" className="return-site" ref={exploreButton} onClick={toggleExplore}><Crosshair /> Back to site</button> : <>
-            <button type="button" disabled={!!webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'} aria-label="3D view"><Box /> 3D</button>
-            <button type="button" onClick={editPlot} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
-            <button type="button" ref={exploreButton} onClick={toggleExplore} disabled={!!webglError || draft !== null}><Compass /> Explore</button>
-            {!draft && <button type="button" className="draw-plot" onClick={startDraw}><PencilLine /> Draw plot</button>}
+          {exploring ? <button type="button" data-usage="return-to-site" className="return-site" ref={exploreButton} onClick={toggleExplore}><Crosshair /> Back to site</button> : <>
+            <button type="button" data-usage="view-3d" disabled={!!webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'} aria-label="3D view"><Box /> 3D</button>
+            <button type="button" data-usage="edit-plot" onClick={editPlot} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
+            <button type="button" data-usage="explore" ref={exploreButton} onClick={toggleExplore} disabled={!!webglError || draft !== null}><Compass /> Explore</button>
+            {!draft && <button type="button" data-usage="draw-plot" className="draw-plot" onClick={startDraw}><PencilLine /> Draw plot</button>}
           </>}
         </div>
 
@@ -552,9 +552,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             {draft && !problem && <p>Tap the map to add corners. The first straight side sets the frontage.</p>}
           </div>
           {draft && <div className="draw-actions">
-            <button type="button" className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
-            <button type="button" className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
-            <button type="button" className="button cancel-draw" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
+            <button type="button" data-usage="undo-corner" className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
+            <button type="button" data-usage="finish-outline" className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
+            <button type="button" data-usage="cancel-drawing" className="button cancel-draw" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
           </div>}
         </div>}
       </div>
@@ -570,16 +570,16 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       </div>
 
       <div className="view-actions map-glass" role="group" aria-label="Viewer zoom controls">
-        <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
-        <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => changeZoom(1 / 1.18)}><Minus /></button>
-        <button type="button" aria-label="Reset view" title="Reset view" onClick={resetView}><Crosshair /></button>
+        <button type="button" data-usage="zoom-in" aria-label="Zoom in" title="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
+        <button type="button" data-usage="zoom-out" aria-label="Zoom out" title="Zoom out" onClick={() => changeZoom(1 / 1.18)}><Minus /></button>
+        <button type="button" data-usage="reset-view" aria-label="Reset view" title="Reset view" onClick={resetView}><Crosshair /></button>
       </div>
     </section>
 
-    {!panelOpen && !exploring && <button type="button" className="reopen-panel map-glass" onClick={() => setPanelHidden(false)}><PanelRightOpen /> Site details</button>}
+    {!panelOpen && !exploring && <button type="button" data-usage="show-details" className="reopen-panel map-glass" onClick={() => setPanelHidden(false)}><PanelRightOpen /> Site details</button>}
     <aside className={`project-panel ${sheetExpanded ? 'sheet-expanded' : ''}`} ref={panel} hidden={!panelOpen} aria-labelledby="project-name">
       <header className="project-heading">
-        <button type="button" className="sheet-handle" aria-label={sheetExpanded ? 'Collapse project details' : 'Expand project details'}
+        <button type="button" data-usage="toggle-details" className="sheet-handle" aria-label={sheetExpanded ? 'Collapse project details' : 'Expand project details'}
           aria-controls="panel-content" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(!sheetExpanded)}>
           <span aria-hidden="true" />
         </button>
@@ -588,8 +588,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             <div className="location"><MapPin /> Wang Thonglang, Bangkok</div>
             <h1 id="project-name">Soi Lat Phrao 62</h1>
           </div>
-          <button type="button" className="icon-button panel-hide" aria-label="Hide project panel" title="Hide project panel" onClick={() => setPanelHidden(true)}><PanelRightClose /></button>
-          <button type="button" className="icon-button sheet-toggle" aria-label={sheetExpanded ? 'Collapse details' : 'Expand details'}
+          <button type="button" data-usage="hide-details" className="icon-button panel-hide" aria-label="Hide project panel" title="Hide project panel" onClick={() => setPanelHidden(true)}><PanelRightClose /></button>
+          <button type="button" data-usage="toggle-details" className="icon-button sheet-toggle" aria-label={sheetExpanded ? 'Collapse details' : 'Expand details'}
             aria-controls="panel-content" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(!sheetExpanded)}>{sheetExpanded ? <ChevronDown /> : <ChevronUp />}</button>
         </div>
         <div className="project-tags">
@@ -599,7 +599,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         </div>
       </header>
       <nav className="panel-nav" aria-label="Project sections">
-        {panelSections.map(([id, name]) => <a key={id} href={`#${id}`} onClick={(event) => jumpToSection(event, id)}>{name}</a>)}
+        {panelSections.map(([id, name]) => <a key={id} href={`#${id}`} data-usage={`panel-${id}`} onClick={(event) => jumpToSection(event, id)}>{name}</a>)}
       </nav>
 
       <div className="panel-scroll" id="panel-content" tabIndex={0} aria-label="Project details">
@@ -652,7 +652,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         </div>
 
           <section id="design-inputs" className="card settings panel-section" aria-labelledby="settings-title" tabIndex={-1}>
-            <header className="panel-heading"><div className="panel-title"><SlidersHorizontal /><h2 id="settings-title">Design inputs</h2></div><button className="icon-button" onClick={reset} aria-label="Reset all design inputs" title="Reset inputs"><RotateCcw /></button></header>
+            <header className="panel-heading"><div className="panel-title"><SlidersHorizontal /><h2 id="settings-title">Design inputs</h2></div><button className="icon-button" data-usage="reset-inputs" onClick={reset} aria-label="Reset all design inputs" title="Reset inputs"><RotateCcw /></button></header>
 
             <div className="settings-body">
               <div className="field"><label htmlFor="building-use">Residential use</label><div className="select-field"><select id="building-use" value={scenario.use} onChange={(event) => changeUse(event.target.value as BuildingUse)}>
@@ -680,8 +680,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
               {view === 'plan' && !draft && <div className="vertex-actions">
                 <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
-                <button className="icon-button" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
-                <button className="icon-button" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
+                <button className="icon-button" data-usage="insert-corner" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
+                <button className="icon-button" data-usage="remove-corner" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
               </div>}
             </div>
 
@@ -691,7 +691,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
         {!fittingCount && <div className="card concept-placeholder">{failureFeedback ?? (draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating concepts…' : 'No fitting concepts to show.')}</div>}
         {choices.length > 1 && <div className="segmented concept-picker" role="group" aria-label="Choose a concept">
-          {choices.map(({ option, concept: choice, selectable }) => <button type="button" key={option.id} disabled={!selectable}
+          {choices.map(({ option, concept: choice, selectable }) => <button type="button" key={option.id} data-usage={`concept-${option.id}`} disabled={!selectable}
             aria-pressed={selectedChoice === option.id} onClick={(event) => selectConcept(option.id, event.detail > 0)}>
             {option.name}{!choice && <span className="concept-unavailable">{selectable && tallerStudy?.status === 'no-fit' ? 'No fit' : 'Unavailable'}</span>}
           </button>)}

@@ -15,6 +15,55 @@ const isEvaluation = (response) => new URL(response.url()).pathname === '/api/ev
 const zoneBadge = (page) => page.locator('.project-tags .pill');
 const resetInputs = (page) => page.getByRole('button', { name: 'Reset all design inputs' });
 
+test('usage groups page views and clicks, and opting out silences a browser', async ({ page, context }) => {
+  test.skip(process.env.STUDIO_USAGE_TEST !== '1', 'Start the app with SOI62_USAGE_LOGGING=on and set STUDIO_USAGE_TEST=1.');
+  const recorded = [];
+  await page.route('**/api/usage', async (route) => {
+    recorded.push(route.request().postDataJSON());
+    await route.fulfill({ status: 204 });
+  });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => false }));
+  await page.reload();
+
+  await expect.poll(() => recorded.map(({ action }) => action)).toEqual(['page-view']);
+  const visit = recorded[0];
+  expect(visit.visitorId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(visit.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+
+  await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+  await expect.poll(() => recorded.at(-1)).toEqual({ ...visit, action: 'edit-plot' });
+  await page.reload();
+  await expect.poll(() => recorded).toHaveLength(3);
+  expect(recorded[2]).toEqual(visit);
+
+  await page.evaluate(() => {
+    const session = JSON.parse(localStorage.getItem('soi62.usage'));
+    session.lastActivity = Date.now() - 31 * 60 * 1000;
+    localStorage.setItem('soi62.usage', JSON.stringify(session));
+  });
+  await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+  await expect.poll(() => recorded).toHaveLength(4);
+  expect(recorded[3].visitorId).toBe(visit.visitorId);
+  expect(recorded[3].sessionId).not.toBe(visit.sessionId);
+  expect(recorded[3].action).toBe('edit-plot');
+
+  const malformed = await context.request.post('/api/usage', { data: { action: 'unknown' } });
+  expect(malformed.status()).toBe(422);
+  const storageBeforeOptOut = await page.evaluate(() => localStorage.getItem('soi62.usage'));
+  await page.goto('/analytics/opt-out');
+  await expect(page.getByText('Usage analytics are off for this browser.', { exact: true })).toBeVisible();
+  const cookies = await context.cookies();
+  expect(cookies.some(({ name, value }) => name === 'soi62_usage_opt_out' && value === '1')).toBe(true);
+
+  await page.getByRole('link', { name: 'Return to Soi 62', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit plot', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Draw plot', exact: true })).toBeVisible();
+  expect(recorded).toHaveLength(4);
+  expect(await page.evaluate(() => localStorage.getItem('soi62.usage'))).toBe(storageBeforeOptOut);
+  const ignored = await context.request.post('/api/usage', { data: { action: 'unknown' } });
+  expect(ignored.status()).toBe(204);
+});
+
 test('the allowance banner is gone while the filed apartment still shows permit checks', async ({ page }) => {
   const banner = page.getByRole('heading', { name: 'Full regulatory allowance unresolved', exact: true });
   const roof = page.locator('.rule-lead');

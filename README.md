@@ -32,3 +32,9 @@ Run `npx playwright install chromium` once, then `npm run test:studio` against t
 Run `npm run data:refresh -- --neighborhood` to refresh the display-only BMA neighborhood asset. The evaluation API uses the separately stored site evidence extract.
 
 [HANDOFF.md](HANDOFF.md) contains the paste-ready brief, official source links, rule scope and open survey items.
+
+## Usage logs
+
+Set `SOI62_USAGE_LOGGING=on` on the service to enable logging. In Railway Observability, filter the `soi-62` service logs by `@category:app-usage`. A page view or named control click logs its action and randomly generated browser and session IDs. The ID stays with a browser profile, and a session renews after 30 minutes of inactivity.
+
+Open `/analytics/opt-out` on the deployed site to turn off usage logging for that browser profile. Open the same link when using a new profile or a private window. The ingestion route also checks the opt-out cookie.
