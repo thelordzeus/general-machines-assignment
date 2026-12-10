@@ -363,7 +363,7 @@ function interiorBoxSearch(region: Region, minimum: number): (cellInset: number)
   };
 }
 
-function shapedPlate(box: Box, id: Concept['id'], target: number, minimum: number): Ring {
+function shapedPlate(box: Box, id: Concept['id'], target: number, minimum: number, roadward: boolean): Ring {
   const width = box.right - box.left;
   const depth = box.top - box.bottom;
   const courtyard = id === 'courtyard';
@@ -377,7 +377,7 @@ function shapedPlate(box: Box, id: Concept['id'], target: number, minimum: numbe
   const h = Math.min(depth, rectangleArea / proposedWidth);
   const w = rectangleArea / h;
   const x = box.left + (width - w) / 2;
-  const y = box.bottom + (depth - h) / 2;
+  const y = roadward ? box.bottom : box.bottom + (depth - h) / 2;
   if (!courtyard) return rectangle(x, y, x + w, y + h);
   const wing = (1 - notchDepth) / 2 * h;
   const back = x + (1 - notchWidth) * w;
@@ -385,13 +385,16 @@ function shapedPlate(box: Box, id: Concept['id'], target: number, minimum: numbe
     [back, y + h - wing], [x + w, y + h - wing], [x + w, y + h], [x, y + h]];
 }
 
-function bestPlate(available: Region, boxes: Box[], id: Concept['id'], minimum: number, target: number) {
+function bestPlate(
+  available: Region, boxes: Box[], id: Concept['id'], minimum: number, target: number,
+  acceptsRoadward?: (plate: Ring) => boolean,
+) {
   let best: Ring | null = null;
   let bestArea = 0;
   for (const box of boxes) {
-    const plate = shapedPlate(box, id, target, minimum);
+    const plate = shapedPlate(box, id, target, minimum, acceptsRoadward !== undefined);
     const area = Math.abs(signedArea(plate));
-    if (area < minimum || area <= bestArea || !contains(available, plate)) continue;
+    if (area < minimum || area <= bestArea || (acceptsRoadward && !acceptsRoadward(plate)) || !contains(available, plate)) continue;
     best = plate;
     bestArea = area;
     if (area >= target - 0.01) break;
@@ -399,7 +402,9 @@ function bestPlate(available: Region, boxes: Box[], id: Concept['id'], minimum: 
   return best;
 }
 
-export function fitPlates(available: Region, minimum: number, maximum: number, scale: number) {
+export function fitPlates(
+  available: Region, minimum: number, maximum: number, scale: number, acceptsRoadward?: (plate: Ring) => boolean,
+) {
   if (maximum < minimum) return [];
   // Keep the usual inset first. Full cells recover tight rectangles, and a
   // light inset can fit where a taper crosses the edges of those cells.
@@ -410,7 +415,7 @@ export function fitPlates(available: Region, minimum: number, maximum: number, s
     const target = Math.min(maximum, Math.max(minimum + 0.02, Math.abs(signedArea(design.footprint)) * scale ** 2));
     for (const [index, inset] of cellInsets.entries()) {
       const candidates = boxesByInset[index] ??= boxes(inset);
-      const footprint = bestPlate(available, candidates, design.id, minimum, target);
+      const footprint = bestPlate(available, candidates, design.id, minimum, target, acceptsRoadward);
       if (footprint) return [{ design, footprint }];
     }
     return [];

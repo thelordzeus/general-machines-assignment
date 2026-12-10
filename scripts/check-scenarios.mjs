@@ -659,26 +659,48 @@ function verifyOutside(result) {
 await scenario('Wholly outside Yo.7-10', [[300, 300], [340, 300], [340, 260], [300, 260]], {}, verifyOutside);
 await scenario('Crosses Yo.7-10 boundary', [[-350, 0], [42, 0], [42, -64], [-350, -64]], {}, verifyOutside);
 
-await scenario('Four-storey cap changes the 3D mass', rectangle, { storeys: 4 }, (result, input) => {
-  verifyFits(result, input);
-  assert.ok(result.buildableArea < normal.buildableArea);
-  assert.equal(result.envelope[0].height, 14.4);
-  const [courtyard] = result.concepts;
-  const frontage = courtyard.checks.find(({ id }) => id === 'front-court');
+function verifyCompactStreetFacade(concept, input) {
+  const frontage = concept.checks.find(({ id }) => id === 'front-court');
   assert.equal(frontage.label, 'Street-facing façade');
   assert.equal(frontage.status, 'pass');
   assert.match(frontage.source, /bangkok-building-ordinance-2001\.pdf#page=16$/);
-  for (const ring of [courtyard.footprint, courtyard.allowance.region[0][0]]) {
+  const [[firstX, roadY], [lastX]] = input.parcel;
+  for (const ring of [concept.footprint, concept.allowance.region[0][0]]) {
     const frontY = Math.max(...ring.map(([, y]) => y));
     const frontX = ring.filter(([, y]) => Math.abs(y - frontY) < 1e-7).map(([x]) => x);
-    const facing = Math.min(42, Math.max(...frontX)) - Math.max(-42, Math.min(...frontX));
+    const left = Math.max(Math.min(firstX, lastX), Math.min(...frontX));
+    const right = Math.min(Math.max(firstX, lastX), Math.max(...frontX));
     const perimeter = ring.reduce((length, [x, y], i) => {
       const [nextX, nextY] = ring[(i + 1) % ring.length];
       return length + Math.hypot(nextX - x, nextY - y);
     }, 0);
-    assert.ok(frontY >= -20 && facing > perimeter / 8, 'The concept and example each meet the §53 distance and façade length');
+    assert.ok(roadY - frontY <= 20 && right - left > perimeter / 8, 'The concept and example each meet the §53 distance and façade length');
   }
+}
+
+await scenario('Four-storey cap changes the 3D mass', rectangle, { storeys: 4 }, (result, input) => {
+  verifyFits(result, input);
+  assert.ok(result.buildableArea < normal.buildableArea);
+  assert.equal(result.envelope[0].height, 14.4);
+  verifyCompactStreetFacade(result.concepts[0], input);
 });
+
+const deepCompactLot = [[-40, 90], [40, 90], [40, -60], [-40, -60]];
+for (const mirror of [1, -1]) {
+  await scenario(`Four-storey Compact fits roadward on a deep parcel${mirror === -1 ? ' (reflected)' : ''}`,
+    deepCompactLot.map(([x, y]) => [mirror * x, y]), { storeys: 4 }, (result, input) => {
+      verifyFits(result, input);
+      for (const concept of result.concepts) {
+        verifyCompactStreetFacade(concept, input);
+        assert.equal(concept.parking.length, 16);
+        closeTo(concept.floorArea, 1_999.87, 'The roadward plate retains the study floor area');
+        const parking = [concept.accessLane, ...concept.parking].map((ring) => [ring]);
+        assert.equal(clippedArea([[concept.footprint]], parking, clipping.ClipType.ctIntersection, 1_000_000), 0,
+          'The roadward plate stays clear of the actual aisle and bays');
+      }
+    });
+}
+
 await scenario('15+ bays on a 5.999 m approach', rectangle, { storeys: 4, roadWidth: 5.999 }, (result, input) => {
   verifyFits(result, input);
   assert.ok(result.concepts.every(({ units }) => units < 15));

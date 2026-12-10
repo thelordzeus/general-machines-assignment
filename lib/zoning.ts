@@ -445,15 +445,18 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     return { dry, unpavedArea: areaOf(unpaved) };
   }
 
+  function compactFrontageFor(lane: Ring, bays: Ring[]) {
+    const bayBounds = bays.map(bounds);
+    return (plate: Ring, mappedWater?: Region) => condoFrontage(plate, localPlot, lane, bayBounds, localStreet, mappedWater);
+  }
+
   function candidate(
     design: Pick<Concept, 'id' | 'name' | 'description'>, footprint: Ring, layout: ParkingLayout,
     units: Concept['units'], condoAccess?: CondoFrontage,
   ): Concept | null {
     const compactLane = fourStoreyCompact ? layout.lane?.map(toLocal) : null;
-    const compactBays = compactLane ? layout.bays.map((bay) => bounds(bay.map(toLocal))) : [];
-    const compactFrontageFor = compactLane ? (ring: Ring) => condoFrontage(ring.map(toLocal), localPlot, compactLane,
-      compactBays, localStreet, localWater) : undefined;
-    const compactAccess = compactFrontageFor?.(footprint);
+    const frontageFor = compactLane ? compactFrontageFor(compactLane, layout.bays.map((bay) => bay.map(toLocal))) : undefined;
+    const compactAccess = frontageFor?.(footprint.map(toLocal), localWater);
     if (fourStoreyCompact && !compactAccess) return null;
     const building = ringRegion(footprint);
     const footprintArea = Math.abs(signedArea(footprint));
@@ -647,7 +650,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     // Court-based examples use the checked plate. A larger street-facing
     // Compact example must still qualify on its own frontage geometry.
     const grown = taller || compactAccess?.kind === 'court' ? building : growEnvelope(building, available, cap.area);
-    const allocated = compactAccess?.kind === 'street' && grown !== building && compactFrontageFor?.(grown[0][0])?.kind !== 'street'
+    const allocated = compactAccess?.kind === 'street' && grown !== building && frontageFor?.(grown[0][0].map(toLocal))?.kind !== 'street'
       ? building : grown;
     const allocatedArea = areaOf(allocated);
     const reservedOpen = taller ? open : subtract(plot, allocated);
@@ -885,30 +888,40 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     }
   }
 
-  function fit(layout: ParkingLayout, units: number) {
+  function fit(layout: ParkingLayout, units: number, roadward = false) {
     const worldLayout = toWorldLayout(layout);
     const available = subtract(buildGround, worldLayout.paving);
     const cap = footprintCap(plotArea, areaOf(available), areaOf(worldLayout.paving), storeys, profileFloorArea);
     const localAvailable = available.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
     const minimum = apartments ? units * 60 / storeys : 30;
-    for (const { design, footprint } of fitPlates(localAvailable, minimum, cap.area - 0.03, requestedScale)) {
+    const frontageFor = roadward && layout.lane ? compactFrontageFor(layout.lane, layout.bays) : undefined;
+    const acceptsRoadward = frontageFor ? (plate: Ring) => frontageFor(plate) !== null : undefined;
+    for (const { design, footprint } of fitPlates(localAvailable, minimum, cap.area - 0.03, requestedScale, acceptsRoadward)) {
       if (concepts.has(design.id)) continue;
       const placed = candidate(design, footprint.map(toWorld), worldLayout, units);
       if (placed) concepts.set(placed.id, placed);
     }
   }
 
+  function fitApartments(roadward = false) {
+    const groundArea = areaOf(buildGround);
+    for (let perFloor = 4; perFloor >= 1 && concepts.size < 2; perFloor--) {
+      const units = perFloor * storeys;
+      if (units >= 15 && roadWidth < 6) continue;
+      if (groundArea < perFloor * 60) continue;
+      for (const layout of layoutsFor(units)) {
+        fit(layout, units, roadward);
+        if (concepts.size === 2) break;
+      }
+    }
+  }
+
   if (concepts.size < 2) {
     if (apartments) {
-      for (let perFloor = 4; perFloor >= 1 && concepts.size < 2; perFloor--) {
-        const units = perFloor * storeys;
-        if (units >= 15 && roadWidth < 6) continue;
-        if (areaOf(buildGround) < perFloor * 60) continue;
-        for (const layout of layoutsFor(units)) {
-          fit(layout, units);
-          if (concepts.size === 2) break;
-        }
-      }
+      fitApartments();
+      // Keep qualifying centered layouts. For missing four-storey concepts,
+      // try the roadward edges of the same bounded box search with the frontage gate.
+      if (fourStoreyCompact && concepts.size < 2) fitApartments(true);
     } else {
       fit(noParking, 1);
     }
