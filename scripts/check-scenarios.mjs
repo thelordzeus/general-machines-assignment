@@ -150,6 +150,17 @@ function verifyFits(result, input, expectedDesigns = ['courtyard', 'garden']) {
     assert.ok(concept.checks.some(({ id, status }) => id === 'survey' && status === 'review'));
     assert.ok(concept.checks.some(({ id, status }) => id === 'full-allowance' && status === 'review'));
     assert.ok(concept.checks.every(({ status }) => status !== 'fail'));
+    const egress = concept.checks.find(({ id }) => id === 'fire-egress');
+    const frontage = concept.checks.find(({ id }) => id === 'front-court');
+    if (input.use === 'apartments' && input.storeys === 4) {
+      assert.equal(egress?.status, 'review', 'Four-storey apartments leave fire-egress design for review');
+      assert.ok(egress.sources.some(({ label, href }) => /55 §27/.test(label) && href.endsWith('#page=6')));
+      assert.match(egress.requirement, /fire-resistant.*unobstructed/i);
+      assert.ok(frontage?.status === 'pass' || frontage?.status === 'review', 'Four-storey apartments qualify on frontage geometry');
+    } else {
+      assert.equal(frontage, undefined, 'The study does not apply §52(6) to houses or Compact apartments up to three storeys');
+      assert.equal(egress, undefined, 'The study does not model a separate roof-deck program for the three-storey §27 trigger');
+    }
     for (const [tests, plate, gfa] of [
       [concept.openSpaceTests, concept.footprintArea, concept.floorArea],
       [mass.openSpaceTests, mass.footprintArea, mass.floorArea],
@@ -652,6 +663,21 @@ await scenario('Four-storey cap changes the 3D mass', rectangle, { storeys: 4 },
   verifyFits(result, input);
   assert.ok(result.buildableArea < normal.buildableArea);
   assert.equal(result.envelope[0].height, 14.4);
+  const [courtyard] = result.concepts;
+  const frontage = courtyard.checks.find(({ id }) => id === 'front-court');
+  assert.equal(frontage.label, 'Street-facing façade');
+  assert.equal(frontage.status, 'pass');
+  assert.match(frontage.source, /bangkok-building-ordinance-2001\.pdf#page=16$/);
+  for (const ring of [courtyard.footprint, courtyard.allowance.region[0][0]]) {
+    const frontY = Math.max(...ring.map(([, y]) => y));
+    const frontX = ring.filter(([, y]) => Math.abs(y - frontY) < 1e-7).map(([x]) => x);
+    const facing = Math.min(42, Math.max(...frontX)) - Math.max(-42, Math.min(...frontX));
+    const perimeter = ring.reduce((length, [x, y], i) => {
+      const [nextX, nextY] = ring[(i + 1) % ring.length];
+      return length + Math.hypot(nextX - x, nextY - y);
+    }, 0);
+    assert.ok(frontY >= -20 && facing > perimeter / 8, 'The concept and example each meet the §53 distance and façade length');
+  }
 });
 await scenario('15+ bays on a 5.999 m approach', rectangle, { storeys: 4, roadWidth: 5.999 }, (result, input) => {
   verifyFits(result, input);
@@ -1016,6 +1042,18 @@ await scenario('East-shifted court and approach remain dry on a partly wet plot'
   assert.match(condo.checks.find(({ id }) => id === 'front-court').value, /12 m deep · 24\.839 m long/);
 });
 
+await scenario('Four-storey Compact leaves modeled courts on mapped water for review', wetApproachLot, { storeys: 4 }, (result, input) => {
+  verifyFits(result, input);
+  assert.ok(result.siteReview.waterOverlapArea > 0);
+  for (const { checks } of result.concepts) {
+    const court = checks.find(({ id }) => id === 'front-court');
+    assert.equal(court.label, 'Connected front court');
+    assert.equal(court.status, 'review');
+    assert.match(court.value, /Mapped water overlaps .* of the court/);
+    assert.ok(court.sources.some(({ label }) => label === 'Mapped water, BMA basemap'));
+  }
+});
+
 for (const sign of [1, -1]) {
   await scenario(`Delayed parking row on a 15.8 m frontage${sign === -1 ? ' (reflected)' : ''}`,
     delayedParkingLot.map(([x, y]) => [sign * x, y]), {}, (result, input) => {
@@ -1071,13 +1109,19 @@ await scenario('A driveway 5 m from a mapped junction needs survey review',
     assert.match(junction.value, /^About 5 m to the nearest mapped junction$/);
   });
 
-await scenario('Filed four-storey example keeps GFA cap as roof rises', filedDeed, { storeys: 4 }, (result, input) => {
+await scenario('Filed four-storey examples keep their checked court footprints and GFA cap', filedDeed, { storeys: 4 }, (result, input) => {
   verifyFits(result, input);
   verifyRuleGeometry(result, input);
   assert.equal(result.explanation.selectedHeight, 14.4);
   assert.deepEqual(result.concepts[0].explanation.governs, ['study-limit']);
-  closeTo(result.concepts[0].allowance.footprintArea, 499.98, 'Four-storey floor plate');
-  closeTo(result.concepts[0].allowance.floorArea, 1_999.93, 'Four-storey gross floor area');
+  assert.equal(result.profileFloorArea, 1_999.99);
+  for (const concept of result.concepts) {
+    const court = concept.checks.find(({ id }) => id === 'front-court');
+    assert.equal(court.label, 'Connected front court');
+    assert.equal(court.status, 'pass');
+    assert.deepEqual(concept.allowance.region, [[concept.footprint]], 'The example keeps the actual court-qualified plate');
+    closeTo(concept.allowance.floorArea, 1_999.87, 'The checked four-storey gross floor area');
+  }
 });
 
 await scenario('Street setback and the height plane can both shape the outline', filedDeed, { storeys: 4, floorHeight: 4.5 }, (result, input) => {
@@ -1200,6 +1244,21 @@ await scenario('A neck narrower than the aisle blocks the rear court', pinchedCo
   assert.equal(result.tallerCondo.status, 'no-fit');
   assert.equal(result.tallerCondo.concepts.length, 0);
 });
+
+await scenario('Three-storey Compact is exempt from the rear court on the 5.8 m-neck parcel', pinchedCourtParcel, {}, (result, input) => {
+  verifyFits(result, input);
+  assert.equal(result.siteReview.waterOverlapArea, 0);
+});
+
+for (const mirror of [1, -1]) {
+  await scenario(`Four-storey Compact rejects a disconnected rear court${mirror === -1 ? ' (reflected)' : ''}`,
+    pinchedCourtParcel.map(([x, y]) => [mirror * x, y]), { storeys: 4 }, (result) => {
+      assert.equal(result.siteReview.waterOverlapArea, 0);
+      verifyNoConcept(result, null);
+      assert.match(result.message, /street-facing façade or (?:a )?connected front court/);
+      assert.equal(result.tallerCondo.status, 'no-fit');
+    });
+}
 
 const offsetRearCourtParcel = [
   [0, 0], ...Array.from({ length: 9 }, (_, index) => [5 + index / 4, 0]), [25, 0],

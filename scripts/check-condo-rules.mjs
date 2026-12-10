@@ -76,6 +76,22 @@ test('spacing for two facing façades uses the height of each block', () => {
 const courtPlot = ringRegion(rectangle(0, 0, 80, 80));
 const courtStreet = [[0, 0], [80, 0]];
 
+test('an indented Compact plate uses its real perimeter and connected side wall', () => {
+  const streetWing = [[20, 10], [30, 10], [30, 15], [24, 15], [24, 29], [30, 29], [30, 34], [20, 34]];
+  const lane = rectangle(22, 0, 28, 9);
+  assert.equal(condoFrontage(streetWing, courtPlot, lane, [], courtStreet), null,
+    'The 10 m façade equals one eighth of the actual 80 m perimeter');
+
+  const rearWing = [[20, 21], [30, 21], [30, 25], [24, 25], [24, 47], [30, 47], [30, 51], [20, 51]];
+  const blockedLeft = bounds(rectangle(8, 21, 13, 23.4));
+  assert.equal(condoFrontage(rearWing, courtPlot, lane, [blockedLeft], courtStreet), null,
+    'The right wall ends after 4 m at the notch and the rest is disconnected');
+  const leftEnd = bounds(rectangle(8, 29, 13, 31.4));
+  const blockedRight = bounds(rectangle(30, 21, 35, 23.4));
+  assert.deepEqual(condoFrontage(rearWing, courtPlot, lane, [leftEnd, blockedRight], courtStreet),
+    { kind: 'court', depth: 12, length: 18, minimum: 92 / 6 });
+});
+
 test('§52(6) counts only the usable side length connected to the front court', () => {
   const plate = rectangle(20, 21, 30, 51);
   const lane = rectangle(15, 0, 21, 10);

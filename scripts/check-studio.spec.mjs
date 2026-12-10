@@ -20,6 +20,8 @@ test('the filed apartment shows permit documents for the special-building height
   const permitReview = disclosure.getByText('Special building permit review', { exact: true });
   const roof = page.locator('.rule-lead');
   const floor = page.getByRole('spinbutton', { name: 'Floor-to-floor' });
+  const egress = page.locator('[data-concept="courtyard"] .check-item.review').filter({ hasText: 'Fire escape and discharge' });
+  await expect(egress).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Inputs', exact: true }).click();
   await page.getByLabel('Storeys', { exact: true }).selectOption('4');
@@ -45,6 +47,10 @@ test('the filed apartment shows permit documents for the special-building height
     .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=6');
   await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §7', exact: true }))
     .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=7');
+  await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  await expect(egress).toBeVisible();
+  await expect(egress.getByRole('link', { name: 'Ministerial Regulation 55 §27' }))
+    .toHaveAttribute('href', /1792382006_7336\.pdf#page=6$/);
 });
 
 test('valid numeric typing applies live while invalid drafts retain the applied value', async ({ page }) => {

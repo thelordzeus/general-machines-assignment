@@ -78,10 +78,8 @@ function reviewMappedWater(item: Check, value: string, requirement: string): Che
   return { ...item, status: item.status === 'pass' ? 'review' : item.status, value, requirement: `${item.requirement} ${requirement}` };
 }
 
-function condoChecks(storeys: number, roofDeckHeight: number, plateArea: number, access: CondoFrontage): Check[] {
-  const grossArea = plateArea * storeys;
-  const classification = classifyBlock(roofDeckHeight, grossArea);
-  let frontageCheck = access.kind === 'street'
+function frontageCheck(access: CondoFrontage): Check {
+  const frontage = access.kind === 'street'
     ? check('front-court', 'Street-facing façade', true, `${metres(access.distance)} from frontage · ${metres(access.facing)} faces street`,
       `§53: within 20 m of the public road and facing it for more than one eighth of the perimeter (${metres(access.minimum)}).`, sources.frontCourtLaw)
     : check('front-court', 'Connected front court', true, `${metres(access.depth)} deep · ${metres(access.length)} long`,
@@ -91,8 +89,8 @@ function condoChecks(storeys: number, roofDeckHeight: number, plateArea: number,
     const affected = [];
     if (courtArea > areaTolerance) affected.push(`${area(courtArea)} of the court`);
     if (approachArea > areaTolerance) affected.push(`${area(approachArea)} of the road-to-court approach`);
-    frontageCheck = {
-      ...reviewMappedWater(frontageCheck, `${frontageCheck.value} modeled · Mapped water overlaps ${affected.join(' and ')}`,
+    return {
+      ...reviewMappedWater(frontage, `${frontage.value} modeled · Mapped water overlaps ${affected.join(' and ')}`,
         'Confirm the surveyed water boundary and demonstrate qualifying dry court space and a clear connection to the public road.'),
       sources: [
         { label: 'Bangkok ordinance §52(6)', href: sources.openSpaceLaw },
@@ -100,6 +98,12 @@ function condoChecks(storeys: number, roofDeckHeight: number, plateArea: number,
       ],
     };
   }
+  return frontage;
+}
+
+function condoChecks(storeys: number, roofDeckHeight: number, plateArea: number, access: CondoFrontage): Check[] {
+  const grossArea = plateArea * storeys;
+  const classification = classifyBlock(roofDeckHeight, grossArea);
   const checks: Check[] = [{
     ...check('building-class', 'Building classification · Block A', classification.large && !classification.extraLarge && !classification.highRise,
       `Large building (modeled) · ${area(grossArea)} · ${formatStudyHeight(roofDeckHeight)} roof deck`,
@@ -109,7 +113,7 @@ function condoChecks(storeys: number, roofDeckHeight: number, plateArea: number,
       { label: 'Bangkok ordinance §5(101–102)', href: sources.classificationLaw },
       { label: 'Bangkok ordinance §5(110)', href: sources.highRiseLaw },
     ],
-  }, frontageCheck,
+  }, frontageCheck(access),
   check('block-spacing', 'Spacing between blocks', true, 'One block', 'Same-site spacing applies between separate blocks. Two blocks over 9 m and below 23 m with facing openings require at least 6 m between them.', sources.blockSpacingLaw),
   {
     ...review('fire-egress', 'Fire escape and discharge', 'Stair and exit plans required',
@@ -252,6 +256,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
   const signed = signedArea(parcel);
   const plotArea = Math.abs(signed);
   const apartments = use === 'apartments';
+  const fourStoreyCompact = !taller && apartments && storeys >= 4;
   // All fitted geometry uses the modeled roof deck. The legal road datum and highest point are unresolved.
   const buildingHeight = storeys * floorHeight;
   const plot = ringRegion(parcel);
@@ -444,6 +449,12 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     design: Pick<Concept, 'id' | 'name' | 'description'>, footprint: Ring, layout: ParkingLayout,
     units: Concept['units'], condoAccess?: CondoFrontage,
   ): Concept | null {
+    const compactLane = fourStoreyCompact ? layout.lane?.map(toLocal) : null;
+    const compactBays = compactLane ? layout.bays.map((bay) => bounds(bay.map(toLocal))) : [];
+    const compactFrontageFor = compactLane ? (ring: Ring) => condoFrontage(ring.map(toLocal), localPlot, compactLane,
+      compactBays, localStreet, localWater) : undefined;
+    const compactAccess = compactFrontageFor?.(footprint);
+    if (fourStoreyCompact && !compactAccess) return null;
     const building = ringRegion(footprint);
     const footprintArea = Math.abs(signedArea(footprint));
     const floorArea = footprintArea * storeys;
@@ -486,6 +497,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
         { label: 'Bangkok ordinance §5(110), high-rise classification', href: sources.highRiseLaw },
         { label: 'App study scope', href: '#study-scope' },
       ] : [{ label: 'App study scope', href: '#study-scope' }] }]),
+      ...(compactAccess ? [frontageCheck(compactAccess)] : []),
       check('lot', 'Footprint inside plot', outsideArea <= areaTolerance, `${area(outsideArea)} outside`, 'All proposed floor plates stay within the plot.', sources.plan),
       check('far', 'Floor area ratio', below(floorArea, maxFloorArea), `${number(floorArea / plotArea)} : 1`, `Maximum 5 : 1 (${area(maxFloorArea)} for this plot).${taller ? ' The study counts every modeled floor in scheme FAR.' : ''}`, sources.planningRatios),
       { ...check('open', 'Qualifying open space', above(openArea, minimumOpen), area(openArea),
@@ -506,6 +518,18 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
         ],
       },
     ];
+
+    if (fourStoreyCompact && buildingHeight <= highRiseHeight) {
+      const nationalEscapeLaw = `${sources.nationalLaw}#page=6`;
+      checks.push({
+        ...review('fire-egress', 'Fire escape and discharge', 'Stair and exit plans required',
+          'For buildings of four or more storeys and up to 23 m, Ministerial Regulation 55 §27 requires at least one fire-resistant escape stair in addition to the normal stair, with an unobstructed route to it. Verify the stair, enclosure, exits and discharge on the plans.', nationalEscapeLaw),
+        sources: [
+          { label: 'Ministerial Regulation 55 §27', href: nationalEscapeLaw },
+          { label: 'Bangkok ordinance §§42–46', href: sources.fireStairsLaw },
+        ],
+      });
+    }
 
     if (apartments && layout.lane) {
       const parkingCount = layout.bays.length;
@@ -620,9 +644,11 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const connectedArea = areaOf(available);
     const parkingLimit = taller ? layout.bays.length * largeBuildingParkingAreaPerBay / storeys : Infinity;
     const cap = footprintCap(plotArea, Math.min(connectedArea, parkingLimit), pavement, storeys, profileFloorArea);
-    // The taller option's example uses its checked plate. Growing it could
-    // invalidate the street-facing façade, front court or bay count.
-    const allocated = taller ? building : growEnvelope(building, available, cap.area);
+    // Court-based examples use the checked plate. A larger street-facing
+    // Compact example must still qualify on its own frontage geometry.
+    const grown = taller || compactAccess?.kind === 'court' ? building : growEnvelope(building, available, cap.area);
+    const allocated = compactAccess?.kind === 'street' && grown !== building && compactFrontageFor?.(grown[0][0])?.kind !== 'street'
+      ? building : grown;
     const allocatedArea = areaOf(allocated);
     const reservedOpen = taller ? open : subtract(plot, allocated);
     const plantable = taller ? planting : plantingGround(reservedOpen, layout.paving).dry;
@@ -630,7 +656,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const minimumPlantedArea = allowedOpenArea * 0.5;
     const budgetLimits = cap.governs.map((id) => id === 'layout' && parkingLimit <= connectedArea + areaTolerance
       ? 'Surface parking' : envelopeRules[id].name);
-    const placementLimits = taller && cap.area - allocatedArea > 0.1;
+    const placementLimits = (taller || fourStoreyCompact) && cap.area - allocatedArea > 0.1;
     const limitingRule = placementLimits ? 'Fitted layout and street access' : budgetLimits.join(' + ');
     const allowance: MassingAllowance = {
       region: allocated,
@@ -663,11 +689,13 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       layout: quantityRule('layout', reading(cap.limits.layout, allocatedArea), reading(cap.limits.layout, footprintArea)),
     };
     rules['open-space'].sources = conceptOpenSpaceTests.map((test) => test.source);
+    if (placementLimits) {
+      for (const id of cap.governs) rules[id].status = 'headroom';
+      rules.layout.status = 'governs';
+    }
     if (taller) {
       const layoutNotes = [`Connected area after paving is ${area(connectedArea)}. ${layout.bays.length} modeled bays support up to ${area(parkingLimit * storeys)} GFA before the unit schedule review.`];
       if (placementLimits) {
-        for (const id of cap.governs) rules[id].status = 'headroom';
-        rules.layout.status = 'governs';
         layoutNotes.push(condoAccess?.kind === 'court' && condoAccess.water
           ? 'The modeled court requires verification of the water boundary and usable connection.'
           : 'The displayed plate also fits the modeled street-facing façade or connected front court.');
@@ -702,6 +730,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
 
   const localPlot = ringRegion(localParcel);
   const layoutsFor = parkingLayoutSearch(localPlot, localStreet);
+  const localWater = taller || fourStoreyCompact ? waterOverlap.map((polygon) => polygon.map((ring) => ring.map(toLocal))) : [];
   if (taller) {
     const classificationMinimum = largeBuildingAreaThreshold(buildingHeight);
     const minimumPlate = (classificationMinimum + 0.02) / storeys;
@@ -715,7 +744,6 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const fittingDepth = Math.ceil(groundStartDepth * grid - 1e-8) / grid;
     const localGround = intersect(buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal))),
       halfPlane([0, 0], [0, 1], fittingDepth));
-    const localWater = waterOverlap.map((polygon) => polygon.map((ring) => ring.map(toLocal)));
     const groundEnd = bounds(localGround.flat(2)).top;
     const courtLayoutsPerBayCount = 8;
     const courtLayouts: { layout: ParkingLayoutWithReach; maximum: number }[] = [];
@@ -891,9 +919,11 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
   const message = fitted.length < 2
     ? fitted.length === 1
       ? 'One concept fits. A second fitting layout could not be found for these inputs.'
-      : apartments
-        ? 'No concept was found with a fitting plate and a continuous 6 m parking aisle at this frontage.'
-        : 'No detached-house concept was found for this outline and height.'
+      : fourStoreyCompact
+        ? 'The search found no four-storey apartment layout with parking and a qualifying street-facing façade or connected front court with a continuous 6 m approach.'
+        : apartments
+          ? 'No concept was found with a fitting plate and a continuous 6 m parking aisle at this frontage.'
+          : 'No detached-house concept was found for this outline and height.'
     : undefined;
   return {
     ...result, status: first ? 'ready' : 'no-fit', message, concepts: fitted,
