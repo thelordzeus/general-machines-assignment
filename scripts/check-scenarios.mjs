@@ -90,6 +90,13 @@ function verifyPlantingRings(region) {
   }
 }
 
+function verifyPlantingGeometry(concept, water) {
+  for (const planting of [concept.planting, concept.allowance.planting, concept.explanation.examplePlanting]) {
+    verifyPlantingRings(planting);
+    assert.ok(overlap(planting, water) < 0.005, 'Mapped water never counts toward planting');
+  }
+}
+
 function distanceToSegment([x, y], [ax, ay], [bx, by]) {
   const dx = bx - ax;
   const dy = by - ay;
@@ -547,9 +554,7 @@ await scenario('Mapped water crosses the Taller Condo footprint, bays, aisle and
   closeTo(overlap([[condo.accessLane]], water), 192.42, 'Aisle area on mapped water');
   closeTo(condo.openArea * 0.5, 1_105.02, 'Planting requirement before site verification');
   closeTo(condo.plantedArea, 629.67, 'Planted area excludes mapped water');
-  for (const planting of [condo.planting, condo.allowance.planting, condo.explanation.examplePlanting]) {
-    assert.ok(overlap(planting, water) < 0.005, 'Mapped water never counts toward planting');
-  }
+  verifyPlantingGeometry(condo, water);
   const checks = Object.fromEntries(condo.checks.map((check) => [check.id, check]));
   for (const id of ['water-overlap', 'parking', 'access', 'plant']) assert.equal(checks[id].status, 'review', id);
   assert.match(checks.parking.value, /12 of 36 modeled bays on dry ground.*212\.29 m²/);
@@ -577,10 +582,7 @@ for (const [name, parcel] of [
     assert.ok(clippedArea([[condo.footprint]], setbackRegion, clipping.ClipType.ctDifference, 1_000_000) < 1e-6,
       'Raw rounded plate stays inside the reported setback region');
     assert.ok(overlap(condo.paving, [[condo.footprint]]) < 0.005);
-    for (const planting of [condo.planting, condo.allowance.planting, condo.explanation.examplePlanting]) {
-      verifyPlantingRings(planting);
-      assert.ok(overlap(planting, water) < 0.005);
-    }
+    verifyPlantingGeometry(condo, water);
   });
 }
 
@@ -767,6 +769,7 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
   const condo = verifyTallerCondo(result, input);
   assert.equal(condo.storeys, 8);
   assert.equal(condo.height, 22.95);
+  verifyPlantingGeometry(condo, result.tallerCondo.siteReview.waterOverlap);
   assert.ok(condo.floorArea > 2_000);
   closeTo(condo.plantedArea, 3_624.03, 'Filed planting area stays dry');
   for (const id of ['parking', 'access', 'plant']) assert.equal(condo.checks.find((item) => item.id === id).status, 'pass');
@@ -1219,5 +1222,32 @@ for (const mirror of [1, -1]) {
       const courtStart = Math.min(...condo.footprint.map(([, y]) => -y)) - 12;
       assert.ok(deepestBay <= 17.4 + 1e-7 && aisleEnd > 32);
       assert.ok(Math.abs(aisleEnd - courtStart) < 1e-7, 'The selected aisle reaches the court edge');
+      verifyPlantingGeometry(condo, result.tallerCondo.siteReview.waterOverlap);
     });
+}
+
+for (const [name, mirror, radians] of [
+  ['Direct rotation of the split frontage preserves valid planting', 1, 0.179],
+  ['Reflected 0.179 rad split frontage has simple planting rings', -1, 0.179],
+  ['Nearby reflected rotation preserves valid planting', -1, 0.181],
+]) {
+  const cosine = Math.cos(radians);
+  const sine = Math.sin(radians);
+  const rotated = offsetRearCourtParcel.map(([x, y]) => [mirror * x * cosine - y * sine, mirror * x * sine + y * cosine]);
+  await scenario(name, rotated, {}, (result, input) => {
+    const condo = verifyTallerCondo(result, input);
+    const { waterOverlap, waterOverlapArea } = result.tallerCondo.siteReview;
+    assert.equal(waterOverlapArea, 0);
+    assert.equal(condo.storeys, 8);
+    assert.equal(condo.parking.length, 12);
+    closeTo(condo.floorArea, 1_439.76, 'The same rear-court plate fits after rotation');
+    verifyPlantingGeometry(condo, waterOverlap);
+    assert.deepEqual(condo.explanation.examplePlanting, condo.planting);
+    if (mirror === -1 && radians === 0.179) {
+      assert.ok(Math.abs(condo.plantedArea - 662.5916) < 0.005, 'Planting matches the independently measured dry area');
+      const holes = condo.planting.flatMap(([, ...cutouts]) => cutouts);
+      assert.equal(holes.length, 1, 'The building remains an interior hole in the plantable ground');
+      assert.ok(difference([[condo.footprint]], [[holes[0]]]) < 0.005);
+    }
+  });
 }

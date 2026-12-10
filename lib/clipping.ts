@@ -1,5 +1,5 @@
 import { Clipper, ClipperOffset, ClipType, EndType, JoinType, JS, PolyFillType, PolyTree, PolyType } from 'clipper-lib';
-import type { Path, Paths } from 'clipper-lib';
+import type { IntPoint, Path, Paths } from 'clipper-lib';
 import { areaOf, ringRegion, signedArea } from './geometry';
 import type { Region, Ring } from './types';
 
@@ -39,16 +39,31 @@ export function subtract(a: Region, b: Region): Region {
   return a.length && b.length ? clip(ClipType.ctDifference, a, b) : a;
 }
 
+function orientation(a: IntPoint, b: IntPoint, c: IntPoint) {
+  return (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+}
+
+function hasCrossingEdges(rings: Paths) {
+  const sides = rings.flatMap((path) => path.map((point, index) => [point, path[(index + 1) % path.length]] as const));
+  for (const [index, [a, b]] of sides.entries()) {
+    for (let next = index + 1; next < sides.length; next++) {
+      const [c, d] = sides[next];
+      // Strict signs allow shared endpoints and check on the integer grid.
+      if (orientation(a, b, c) * orientation(a, b, d) < 0 && orientation(c, d, a) * orientation(c, d, b) < 0) return true;
+    }
+  }
+  return false;
+}
+
 export function subtractPlanting(ground: Region, occupied: Region): Region {
   const planting = subtract(ground, occupied);
-  const holeOutsideShell = planting.some((polygon) => {
-    if (polygon.length < 2) return false;
-    const [shell, ...holes] = paths([polygon]);
-    return holes.some((hole) => hole.some((point) => Clipper.PointInPolygon(point, shell) === 0));
-  });
-  // Rounding an angled entrance can turn its cutout into a hole that crosses
-  // the plot edge. Reclip from the input geometry on a finer grid in that case.
-  return holeOutsideShell ? clip(ClipType.ctDifference, ground, occupied, grid * 1_000) : planting;
+  const polygons = planting.map((polygon) => paths([polygon]));
+  const escapedHole = polygons.some(([shell, ...holes]) => holes.some((hole) =>
+    hole.some((point) => Clipper.PointInPolygon(point, shell) === 0)));
+  // At an angled entrance, rounding can cross the edge of a hole or reconnect
+  // the shell across itself. Recompute the difference from the original masks.
+  return escapedHole || hasCrossingEdges(polygons.flat())
+    ? clip(ClipType.ctDifference, ground, occupied, grid * 1_000) : planting;
 }
 
 export function combine(regions: Region[]): Region {
