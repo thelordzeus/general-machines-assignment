@@ -1297,6 +1297,67 @@ await scenario('Mapped water in a rear court and its extended approach requires 
     assert.match(court.value, /Mapped water overlaps .* of the court and .* of the road-to-court approach/);
   });
 
+function verifyCompactRearCourt(result, input, courtStatus = 'pass') {
+  verifyFits(result, input);
+  const garden = result.concepts.find(({ id }) => id === 'garden');
+  assert.ok(garden.floorArea >= 519.84 - tolerance, 'Garden Bar meets the independently fitted four-storey witness');
+  const { near: [[ax, ay], [bx, by]], inward: [nx, ny] } = result.road;
+  const x0 = (ax + bx) / 2;
+  const y0 = (ay + by) / 2;
+  const depth = ([x, y]) => (x - x0) * nx + (y - y0) * ny;
+  const across = ([x, y]) => -(x - x0) * ny + (y - y0) * nx;
+  const point = (x, y) => [x0 - ny * x + nx * y, y0 + nx * x + ny * y];
+  for (const concept of result.concepts) {
+    const check = concept.checks.find(({ id }) => id === 'front-court');
+    assert.equal(check.label, 'Connected front court');
+    assert.equal(check.status, courtStatus);
+    const plate = concept.footprint;
+    const lane = [[concept.accessLane]];
+    const bays = concept.parking.map((bay) => [bay]);
+    const aisleEnd = Math.max(...concept.accessLane.map(depth));
+    const bayEnd = Math.max(...concept.parking.flat().map(depth));
+    const front = Math.min(...plate.map(depth));
+    const courtStart = front - 12;
+    assert.ok(aisleEnd > 32 && bayEnd <= 17.4 + 1e-7 && aisleEnd - bayEnd >= 2 - 1e-7);
+    assert.ok(Math.abs(aisleEnd - courtStart) < 1e-7, 'Aisle reaches the actual court edge');
+    assert.ok(difference(lane, concept.paving) < 0.005, 'Extension counts as paved area');
+    assert.ok(difference(bays, [[input.parcel]]) < 0.005 && overlap([[plate]], [...bays, ...lane]) < 0.005);
+    const left = Math.max(-6, Math.min(...plate.map(across)));
+    const right = Math.min(6, Math.max(...plate.map(across)));
+    const perimeter = plate.reduce((length, [x, y], index) => {
+      const [nextX, nextY] = plate[(index + 1) % plate.length];
+      return length + Math.hypot(nextX - x, nextY - y);
+    }, 0);
+    assert.ok(left <= -3 + 1e-7 && right >= 3 - 1e-7 && right - left >= perimeter / 6 - 1e-7);
+    const court = [[[point(left, courtStart), point(right, courtStart), point(right, front), point(left, front)]]];
+    assert.ok(difference(court, [[input.parcel]]) < 0.005 && overlap(court, bays) < 0.005);
+    verifyPlantingGeometry(concept, result.siteReview.waterOverlap);
+    if (courtStatus === 'review') {
+      assert.match(check.value, /Mapped water overlaps .*road-to-court approach/);
+      assert.equal(concept.checks.find(({ id }) => id === 'access').status, 'review');
+    } else {
+      assert.ok(concept.plantedArea >= concept.openArea / 2 - tolerance, 'Dry planting covers the minimum after paving the extension');
+    }
+  }
+}
+
+const reflectedRearCourtRotation = 0.181;
+const reflectedRotatedRearCourt = rearCourtParcel.map(([x, y]) => [
+  -x * Math.cos(reflectedRearCourtRotation) - y * Math.sin(reflectedRearCourtRotation),
+  -x * Math.sin(reflectedRearCourtRotation) + y * Math.cos(reflectedRearCourtRotation),
+]);
+for (const [name, parcel] of [
+  ['Four-storey Compact extends the aisle to its rear court', rearCourtParcel],
+  ['Reflected Compact retains the rear court connection', rearCourtParcel.map(([x, y]) => [-x, y])],
+  ['Raw rotated Compact retains the rear court connection', rotatedRearCourtParcel],
+  ['Raw reflected rotation keeps valid Compact rear-court planting', reflectedRotatedRearCourt],
+]) {
+  await scenario(name, parcel, { storeys: 4 }, verifyCompactRearCourt);
+}
+await scenario('Compact rear-court approach on mapped water remains in review',
+  rearCourtParcel.map(([x, y]) => [x - 20, y - 44]), { storeys: 4 },
+  (result, input) => verifyCompactRearCourt(result, input, 'review'));
+
 const pinchedCourtParcel = rearCourtParcel.map(([x, y]) =>
   [Math.abs(x) === 3 && (y === -17.4 || y === -32) ? Math.sign(x) * 2.9 : x, y]);
 await scenario('A neck narrower than the aisle blocks the rear court', pinchedCourtParcel, {}, (result) => {

@@ -734,6 +734,65 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
   const localPlot = ringRegion(localParcel);
   const layoutsFor = parkingLayoutSearch(localPlot, localStreet);
   const localWater = taller || fourStoreyCompact ? waterOverlap.map((polygon) => polygon.map((ring) => ring.map(toLocal))) : [];
+  const courtLayoutsPerBayCount = 8;
+
+  function courtGround() {
+    // Reprojection can round the streetward edge toward the road. Clip to the inward grid line.
+    const fittingDepth = Math.ceil(groundStartDepth * grid - 1e-8) / grid;
+    return intersect(buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal))),
+      halfPlane([0, 0], [0, 1], fittingDepth));
+  }
+
+  function retainCourtLayout(layouts: ParkingLayoutWithReach[], layout: ParkingLayoutWithReach, groundEnd: number) {
+    const end = layout.lane[layout.lane.length - 1][1];
+    if (layout.aisleEndLimit <= end || end + courtDepth + 2.7 > groundEnd) return;
+    if (layouts.length >= courtLayoutsPerBayCount && layout.aisleEndLimit <= layouts[courtLayoutsPerBayCount - 1].aisleEndLimit) return;
+    // Keep the longest continuous reaches, preserving enumeration order on ties.
+    const aheadOf = layouts.findIndex((aisle) => layout.aisleEndLimit > aisle.aisleEndLimit);
+    if (aheadOf === -1) layouts.push(layout);
+    else layouts.splice(aheadOf, 0, layout);
+    if (layouts.length > courtLayoutsPerBayCount) layouts.pop();
+  }
+
+  function fitExtendedCourt(
+    layout: ParkingLayoutWithReach, localGround: Region, minimum: number, maximum: number, units: Concept['units'], plateScale = 1,
+  ): Concept[] {
+    const lane = bounds(layout.lane);
+    const pavement = areaOf(layout.paving);
+    const cap = Math.min(maximum, plotArea - 2 * pavement) - 0.03;
+    if (cap < minimum) return [];
+    const width = lane.right - lane.left;
+    const bayBounds = layout.bays.map(bounds);
+    const opening = layout.lane.slice(0, -2);
+    function limitAtFront(front: number) {
+      const end = front - courtDepth;
+      if (end <= lane.top || end > layout.aisleEndLimit) return 0;
+      return plotArea - 2 * (pavement + width * (end - lane.top)) - 0.03;
+    }
+    function connectCourt(plate: Ring, water?: Region) {
+      const end = bounds(plate).bottom - courtDepth;
+      const accessLane = parkingAisle(opening, end);
+      const access = condoFrontage(plate, localPlot, accessLane, bayBounds, localStreet, water);
+      return access?.kind === 'court' ? { access, accessLane, end } : null;
+    }
+
+    // The minimum extension reaches the court's front edge and leaves the plate clear.
+    const rear = intersect(localGround, halfPlane([0, 0], [0, 1], lane.top + courtDepth));
+    const accepts = (trial: Ring) => connectCourt(trial) !== null;
+    const plates = units === null
+      ? [{ design: condoDesign, footprint: fitCondoPlate(rear, minimum, cap, lane, accepts, limitAtFront) }]
+      : fitPlates(rear, minimum, cap, plateScale, accepts, limitAtFront);
+    return plates.flatMap(({ design, footprint }) => {
+      const court = footprint && connectCourt(footprint, localWater);
+      if (!footprint || !court) return [];
+      const extension = rectangle(lane.left, lane.top, lane.right, court.end);
+      const paving = combine([layout.paving, ringRegion(extension)]);
+      const worldLayout = toWorldLayout({ lane: court.accessLane, bays: layout.bays, paving });
+      const fit = candidate(design, footprint.map(toWorld), worldLayout, units, units === null ? court.access : undefined);
+      return fit ? [fit] : [];
+    });
+  }
+
   if (taller) {
     const classificationMinimum = largeBuildingAreaThreshold(buildingHeight);
     const minimumPlate = (classificationMinimum + 0.02) / storeys;
@@ -743,12 +802,8 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     }
     const minimumBays = parkingBayMinimum(true, minimumPlate * storeys, 0);
     const maximumBays = Math.min(surfaceBayUpperBound(localPlot), parkingBayMinimum(true, maximumPlate * storeys, 0), roadWidth < 6 ? 14 : Infinity);
-    // Reprojection can round the streetward edge toward the road. Clip to the inward grid line.
-    const fittingDepth = Math.ceil(groundStartDepth * grid - 1e-8) / grid;
-    const localGround = intersect(buildGround.map((polygon) => polygon.map((ring) => ring.map(toLocal))),
-      halfPlane([0, 0], [0, 1], fittingDepth));
+    const localGround = courtGround();
     const groundEnd = bounds(localGround.flat(2)).top;
-    const courtLayoutsPerBayCount = 8;
     const courtLayouts: { layout: ParkingLayoutWithReach; maximum: number }[] = [];
     let placed: Concept | null = null;
     let foundAisle = false;
@@ -776,56 +831,14 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       return plate && access ? candidate(condoDesign, plate.map(toWorld), toWorldLayout(layout), null, access) : null;
     }
 
-    function tryExtendedCourt(layout: ParkingLayoutWithReach, maximum: number) {
-      const lane = bounds(layout.lane);
-      const pavement = areaOf(layout.paving);
-      const minimum = Math.max(minimumPlate, (placed?.footprintArea ?? 0) + 0.002);
-      const cap = Math.min(maximum, plotArea - 2 * pavement) - 0.03;
-      if (cap < minimum) return null;
-      const width = lane.right - lane.left;
-      const bayBounds = layout.bays.map(bounds);
-      const opening = layout.lane.slice(0, -2);
-      function limitAtFront(front: number) {
-        const end = front - courtDepth;
-        if (end <= lane.top || end > layout.aisleEndLimit) return 0;
-        return plotArea - 2 * (pavement + width * (end - lane.top)) - 0.03;
-      }
-      function connectCourt(plate: Ring, water?: Region) {
-        const end = bounds(plate).bottom - courtDepth;
-        const accessLane = parkingAisle(opening, end);
-        const access = condoFrontage(plate, localPlot, accessLane, bayBounds, localStreet, water);
-        return access?.kind === 'court' ? { access, accessLane, end } : null;
-      }
-
-      // Only consider plates beyond the existing aisle's court reach. Their
-      // minimum extension ends at the court's front edge, clear of the plate.
-      const rear = intersect(localGround, halfPlane([0, 0], [0, 1], lane.top + courtDepth));
-      const plate = fitCondoPlate(rear, minimum, cap, lane, (trial) => connectCourt(trial) !== null, limitAtFront);
-      const court = plate && connectCourt(plate, localWater);
-      if (!plate || !court) return null;
-      const extension = rectangle(lane.left, lane.top, lane.right, court.end);
-      const paving = combine([layout.paving, ringRegion(extension)]);
-      return candidate(condoDesign, plate.map(toWorld), toWorldLayout({ lane: court.accessLane, bays: layout.bays, paving }), null, court.access);
-    }
-
     for (let bays = maximumBays; bays >= minimumBays; bays--) {
       const parkingPlate = bays * largeBuildingParkingAreaPerBay / storeys;
       const largestWithBays = Math.min(maximumPlate, parkingPlate);
       if (placed && largestWithBays <= placed.footprintArea + 0.03) break;
-      // Keep the longest continuous reaches for court recovery. Equal reaches
-      // retain their enumeration order.
       const longestAisles: ParkingLayoutWithReach[] = [];
       for (const layout of layoutsFor(bays)) {
         placed = tryLayout(layout, largestWithBays) ?? placed;
-        const end = layout.lane[layout.lane.length - 1][1];
-        if (!placed && layout.aisleEndLimit > end && end + courtDepth + 2.7 <= groundEnd
-          && (longestAisles.length < courtLayoutsPerBayCount
-            || layout.aisleEndLimit > longestAisles[courtLayoutsPerBayCount - 1].aisleEndLimit)) {
-          const aheadOf = longestAisles.findIndex((aisle) => layout.aisleEndLimit > aisle.aisleEndLimit);
-          if (aheadOf === -1) longestAisles.push(layout);
-          else longestAisles.splice(aheadOf, 0, layout);
-          if (longestAisles.length > courtLayoutsPerBayCount) longestAisles.pop();
-        }
+        if (!placed) retainCourtLayout(longestAisles, layout, groundEnd);
         // A later offset or stall split can be the first usable frontage.
         // Stop at the area bound after allowing for the fitting margin.
         if (placed && placed.footprintArea >= largestWithBays - 0.05) break;
@@ -858,8 +871,13 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       }
     }
     if (!placed) {
+      let minimum = minimumPlate;
       for (const { layout, maximum } of courtLayouts) {
-        placed = tryExtendedCourt(layout, maximum) ?? placed;
+        const [fit] = fitExtendedCourt(layout, localGround, minimum, maximum, null);
+        if (fit) {
+          placed = fit;
+          minimum = fit.footprintArea + 0.002;
+        }
         if (placed && placed.footprintArea >= maximum - 0.05) break;
       }
     }
@@ -877,6 +895,8 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
   }
 
   const concepts = new Map<Concept['id'], Concept>();
+  const compactCourtLayouts: ParkingLayoutWithReach[] = [];
+  const compactGroundEnd = fourStoreyCompact ? Math.max(...buildGround.flat(2).map(depthOf)) : 0;
   const requestedScale = scale * (apartments ? 1 : 0.42);
   if (geometryFiled) {
     const units = apartments ? 4 * storeys : 1;
@@ -909,10 +929,13 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       const units = perFloor * storeys;
       if (units >= 15 && roadWidth < 6) continue;
       if (groundArea < perFloor * 60) continue;
+      const longestAisles = fourStoreyCompact && !roadward ? [] as ParkingLayoutWithReach[] : null;
       for (const layout of layoutsFor(units)) {
         fit(layout, units, roadward);
         if (concepts.size === 2) break;
+        if (longestAisles) retainCourtLayout(longestAisles, layout, compactGroundEnd);
       }
+      if (longestAisles) compactCourtLayouts.push(...longestAisles);
     }
   }
 
@@ -922,6 +945,17 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       // Keep qualifying centered layouts. For missing four-storey concepts,
       // try the roadward edges of the same bounded box search with the frontage gate.
       if (fourStoreyCompact && concepts.size < 2) fitApartments(true);
+      if (concepts.size < 2 && compactCourtLayouts.length) {
+        const localGround = courtGround();
+        const maximum = Math.min(maxFloorArea / storeys, openSpaceCoverageLimit, profileFloorArea / storeys);
+        for (const layout of compactCourtLayouts) {
+          const units = layout.bays.length;
+          for (const fit of fitExtendedCourt(layout, localGround, units * 60 / storeys, maximum, units, requestedScale)) {
+            if (!concepts.has(fit.id)) concepts.set(fit.id, fit);
+          }
+          if (concepts.size === 2) break;
+        }
+      }
     } else {
       fit(noParking, 1);
     }

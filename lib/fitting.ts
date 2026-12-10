@@ -387,23 +387,35 @@ function shapedPlate(box: Box, id: Concept['id'], target: number, minimum: numbe
 
 function bestPlate(
   available: Region, boxes: Box[], id: Concept['id'], minimum: number, target: number,
-  acceptsRoadward?: (plate: Ring) => boolean,
+  acceptsRoadward?: (plate: Ring) => boolean, limitAtFront?: (depth: number) => number, alignedFronts: number[] = [],
 ) {
   let best: Ring | null = null;
   let bestArea = 0;
   for (const box of boxes) {
-    const plate = shapedPlate(box, id, target, minimum, acceptsRoadward !== undefined);
-    const area = Math.abs(signedArea(plate));
-    if (area < minimum || area <= bestArea || (acceptsRoadward && !acceptsRoadward(plate)) || !contains(available, plate)) continue;
-    best = plate;
-    bestArea = area;
-    if (area >= target - 0.01) break;
+    const fronts = limitAtFront
+      ? [box.bottom, ...alignedFronts.filter((front) => front > box.bottom && front <= box.top - 2.7)]
+      : [box.bottom];
+    for (const bottom of fronts) {
+      const cap = Math.min(target, limitAtFront?.(bottom) ?? target);
+      if (cap < minimum || cap <= bestArea) continue;
+      // A court can serve a smaller plate when its clear length limits the full target.
+      const targets = limitAtFront ? [cap, Math.min(cap, minimum + 0.02)] : [cap];
+      for (const areaTarget of targets) {
+        const plate = shapedPlate(bottom === box.bottom ? box : { ...box, bottom }, id, areaTarget, minimum, acceptsRoadward !== undefined);
+        const area = Math.abs(signedArea(plate));
+        if (area < minimum || area <= bestArea || (acceptsRoadward && !acceptsRoadward(plate)) || !contains(available, plate)) continue;
+        best = plate;
+        bestArea = area;
+        if (area >= target - 0.01) return best;
+      }
+    }
   }
   return best;
 }
 
 export function fitPlates(
   available: Region, minimum: number, maximum: number, scale: number, acceptsRoadward?: (plate: Ring) => boolean,
+  limitAtFront?: (depth: number) => number,
 ) {
   if (maximum < minimum) return [];
   // Keep the usual inset first. Full cells recover tight rectangles, and a
@@ -411,15 +423,25 @@ export function fitPlates(
   const cellInsets = [0.4, 0, 0.08];
   const boxesByInset: Box[][] = [];
   const boxes = interiorBoxSearch(available, minimum);
+  const alignedFronts = limitAtFront ? alignedPlateFronts(available) : [];
   return designs.flatMap((design) => {
     const target = Math.min(maximum, Math.max(minimum + 0.02, Math.abs(signedArea(design.footprint)) * scale ** 2));
     for (const [index, inset] of cellInsets.entries()) {
       const candidates = boxesByInset[index] ??= boxes(inset);
-      const footprint = bestPlate(available, candidates, design.id, minimum, target, acceptsRoadward);
+      const footprint = bestPlate(available, candidates, design.id, minimum, target, acceptsRoadward, limitAtFront, alignedFronts);
       if (footprint) return [{ design, footprint }];
     }
     return [];
   });
+}
+
+// A sampled box can start just before the clear side of a setback step.
+// Include a few of the longest edges parallel to the frontage within a grid step.
+function alignedPlateFronts(available: Region) {
+  return [...new Set(available.flat().flatMap(edges)
+    .filter(([a, b]) => Math.abs(Math.round(a[1] * grid) - Math.round(b[1] * grid)) <= 1)
+    .sort(([a, b], [c, d]) => Math.abs(d[0] - c[0]) - Math.abs(b[0] - a[0]))
+    .map(([a, b]) => Math.max(a[1], b[1])))].slice(0, 6);
 }
 
 function clearCondoAisle({ left, right, bottom, top }: Box, lane: Box) {
@@ -449,12 +471,7 @@ export function fitCondoPlate(
   let best: Ring | null = null;
   let bestArea = minimum - 0.001;
   const boxes = interiorBoxSearch(available, minimum);
-  // Extension trials also try the long, nearly horizontal setback edges.
-  // A sampled box can begin just before the clear side of a setback step.
-  const alignedFronts = limitAtFront ? [...new Set(available.flat().flatMap(edges)
-    .filter(([a, b]) => Math.abs(Math.round(a[1] * grid) - Math.round(b[1] * grid)) <= 1)
-    .sort(([a, b], [c, d]) => Math.abs(d[0] - c[0]) - Math.abs(b[0] - a[0]))
-    .map(([a, b]) => Math.max(a[1], b[1])))].slice(0, 6) : [];
+  const alignedFronts = limitAtFront ? alignedPlateFronts(available) : [];
   for (const inset of [0.4, 0, 0.08]) {
     for (const box of boxes(inset)) {
       // Try the road-facing end first. The second position leaves depth for
