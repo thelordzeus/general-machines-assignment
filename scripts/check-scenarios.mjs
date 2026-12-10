@@ -864,10 +864,16 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
   assert.equal(streetHeight.margin, 0);
   assert.ok(Math.abs(streetHeight.limit - 23.15 + 0.2) < 1e-9, 'A 23.15 m highest point at the same edge exceeds the plane');
   const heightCheck = condo.checks.find(({ id }) => id === 'height');
-  assert.equal(heightCheck.status, 'review');
+  assert.equal(heightCheck.status, 'pass');
+  assert.equal(heightCheck.label, 'Modeled street height plane');
   assert.match(heightCheck.value, /22\.95 m modeled roof deck/);
-  assert.match(heightCheck.requirement, /22\.95 m modeled limit.*0 m modeled margin.*highest point/);
-  assert.ok(heightCheck.sources.some(({ label, href }) => label.includes('§5(7)') && href.endsWith('#page=1')));
+  assert.match(heightCheck.requirement, /22\.95 m modeled limit.*0 m modeled margin.*Survey and road alignment/);
+  for (const concept of [...result.concepts, condo]) {
+    const survey = concept.checks.find(({ id }) => id === 'survey');
+    assert.equal(survey.status, 'review');
+    assert.match(survey.requirement, /actual road level and the highest building points.*§49/);
+    assert.ok(survey.sources.some(({ label, href }) => label.includes('§5(7)') && href.endsWith('#page=1')));
+  }
   const specialBuilding = condo.checks.find(({ id }) => id === 'special-building');
   assert.equal(specialBuilding.status, 'review');
   assert.match(specialBuilding.requirement, /more than 15 m from road level to the highest point/);

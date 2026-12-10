@@ -621,6 +621,11 @@ for (const mobile of [false, true]) {
         await expect(card.locator('.concept-metrics > div').filter({ hasText: 'Gross floor area' }).locator('dd')).toContainText(option.floorArea);
         await expect(card.locator('.checklist')).toContainText('Floor area ratio');
         await expect(card.locator('.checklist')).toBeVisible();
+        const modeledHeight = card.locator('.check-item.pass').filter({ hasText: 'Modeled street height plane' });
+        await expect(modeledHeight).toBeVisible();
+        if (option.id === 'taller-condo') await expect(modeledHeight).toContainText('0 m modeled margin');
+        const siteSurvey = card.locator('.check-item.review').filter({ hasText: 'Survey and road alignment' });
+        await expect(siteSurvey).toContainText('actual road level and the highest building points');
       }
       expect(views[0].equals(views[1])).toBe(false);
       expect(views[1].equals(views[2])).toBe(false);

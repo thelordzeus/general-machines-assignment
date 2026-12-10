@@ -479,10 +479,9 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     const plantCheck = check('plant', 'Permeable planting', above(unpavedArea, 0.5 * openArea), area(plantedArea),
       `At least 50% of provided open space (${area(0.5 * openArea)}).`, sources.planningRatios);
     const streetHeight = streetHeightReading(roofLimit);
-    const heightCheck = check('height', 'Street height plane', below(buildingHeight, roofLimit),
+    const heightCheck = check('height', 'Modeled street height plane', below(buildingHeight, roofLimit),
       `${formatStudyHeight(buildingHeight)} modeled roof deck`,
-      `${metres(roofLimit)} modeled limit at the nearest roof edge, ${metres(streetHeight.margin)} modeled margin. ${streetHeightBasis}`, sources.buildingLaw);
-    if (heightCheck.status === 'pass') heightCheck.status = 'review';
+      `${metres(roofLimit)} modeled limit at the nearest roof edge, ${metres(streetHeight.margin)} modeled margin. ${assumedHeightDatum} See Survey and road alignment for measured height verification.`, sources.buildingLaw);
     heightCheck.sources = envelopeRules['street-height'].sources;
     const frontCheck = check('front', 'Street setback', above(frontDistance, frontSetback), metres(frontDistance),
       `Modeled minimum of ${metres(frontSetback)} inside the frontage, applying the street-width tier${allAround > 0 ? ` and ${metres(allAround)} all-around clearance` : ''}.${frontTierNeedsHeight ? ` ${allAroundRule} Confirm the applicable tier with the measured height.` : ''}`, sources.nationalStreetLaw);
@@ -631,8 +630,13 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       id: 'survey', label: 'Survey and road alignment', status: 'review',
       value: roadFiled ? 'Plan-derived parcel, filed 6 m road width'
         : parcelFiled ? `Plan-derived parcel, scenario ${metres(roadWidth)} road${frontage === 0 ? '' : ' and frontage'}` : 'Scenario parcel, frontage and road',
-      requirement: taller ? 'Survey the cadastral corners, legal road edges, height datum and rooftop structures before confirming the street-height and 23 m classification measurements.'
-        : 'Confirm cadastral corners, legal road edges and the height datum against survey control.', source: sources.road,
+      requirement: `Confirm cadastral corners and both legal road edges. Verify the actual road level and the highest building points, including rooftop structures, against the §49 street height plane.${taller ? ' Also confirm the construction-ground-to-roof-deck measurement for the 23 m classification threshold.' : ''}`,
+      source: sources.road,
+      sources: [
+        { label: 'District frontage letter', href: sources.road },
+        { label: 'Bangkok ordinance §49', href: sources.buildingLaw },
+        { label: 'Bangkok ordinance §5(7), road datum and highest point', href: sources.heightDatumLaw },
+      ],
     });
     checks.push({
       id: 'full-allowance', label: 'Full regulatory allowance', status: 'review', value: 'Unresolved beyond study scope',
