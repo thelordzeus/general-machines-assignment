@@ -299,7 +299,9 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
     status: 'no-fit', area: plotArea, frontageLength, road, maxFloorArea: null, profileFloorArea: null, openSpaceCoverageLimit: null,
     fullAllowance: {
       status: 'unresolved', floorArea: null, height: null,
-      explanation: 'The 5:1 FAR gives a base area budget. Taller Condo has a study cap of 9,999.99 m² for one block. Achievable floor area and height remain unresolved. Additional blocks, high-rise and extra-large building classes, and project approvals need further review. Yo.7 §14(11) requires collective housing over 10,000 m² in aggregate to front directly on a public road with a legal right-of-way at least 30 m wide or qualify under the exception within 500 m of the area around a mass-transit rail station. The filed site has a documented 6 m frontage and a route to 30 m Lat Phrao Road. The planning basis for the filed two-block approval remains unverified.',
+      explanation: 'The 5:1 FAR gives a base area budget. Taller Condo studies one block up to 9,999.99 m². The maximum buildable floor area and height depend on the final design, building class and approvals. ' +
+        'Yo.7 §14(11) restricts collective housing over 10,000 m² unless it directly fronts a public right-of-way at least 30 m wide or qualifies for the exception within 500 m of the area around a mass-transit station.' +
+        (parcelFiled ? ' The 2018 BMA planning letter says the filed two-block condo could proceed with up to 10,000 m² per block, subject to the plan and other laws.' : ''),
     },
     frontSetback: null, privateSetback: null, buildableArea: null, heightLimit: null, setbackRegion: [], siteReview,
     mode: roadFiled ? 'filed' : 'scenario',
@@ -612,10 +614,11 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
         id: 'water-overlap', label: 'Water boundary and setback', status: 'review',
         value: footprintWater > areaTolerance ? `${area(footprintWater)} of footprint overlaps mapped water`
           : `${metres(footprintWaterDistance ?? siteReview.waterDistance ?? 0)} from footprint to mapped water`,
-        requirement: 'Nearby mapped water needs verification of public-water status, legal boundary and classification before selecting any applicable 3 m, 6 m or 12 m setback. The 12 m proximity screen is a review trigger, not a statutory failure.',
+        requirement: `${parcelFiled ? 'The condo filing identifies a fishing pond south of the site. ' : ''}Confirm the legal boundary, public-water status and classification to determine whether a 3 m, 6 m or 12 m setback applies. The 12 m proximity screen flags nearby water for review.`,
         source: sources.waterLaw, sources: [
           { label: 'Ministerial Regulation 55 §42', href: sources.waterLaw },
           { label: 'Mapped water, BMA basemap', href: sources.basemap },
+          ...(parcelFiled ? [{ label: 'ONEP monitoring report, neighboring land uses', href: sources.condoMonitoring }] : []),
         ],
       });
     }
@@ -643,6 +646,7 @@ function evaluateStudy(input: Scenario, taller = false): StudyEvaluation {
       requirement: base.fullAllowance.explanation, source: '#study-scope', sources: [
         { label: 'App study scope', href: '#study-scope' },
         { label: '2013 Bangkok plan §14(11)', href: sources.planningLaw },
+        ...(parcelFiled ? [{ label: '2018 BMA planning letter for deed 3128', href: sources.zoning }] : []),
       ],
     });
 

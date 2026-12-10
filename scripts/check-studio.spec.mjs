@@ -38,6 +38,9 @@ test('the filed apartment shows permit documents for the special-building height
   expect(result.concepts[0].allowance.floorArea).toBeLessThanOrEqual(1_000);
   await expect(roof).toContainText('15.2 m roof');
   await expect(disclosure).toContainText('Full regulatory allowance unresolved');
+  await expect(disclosure).toContainText('filed two-block condo could proceed with up to 10,000 m² per block');
+  await expect(disclosure.getByRole('link', { name: '2018 BMA planning letter for deed 3128', exact: true }))
+    .toHaveAttribute('href', '/sources/onep-8980-planning.pdf');
   await expect(permitReview).toBeVisible();
   await expect(disclosure).toContainText('Verify height from road level to the highest point.');
   await expect(disclosure).toContainText('calculation documents');
@@ -593,6 +596,9 @@ for (const mobile of [false, true]) {
       ];
       await expect(model).toBeVisible();
       await expect(selected).toHaveText(names[0]);
+      const occupiedSite = page.locator('.project-site-note');
+      await expect(occupiedSite).toBeVisible();
+      await expect(occupiedSite).toHaveText('The Excel Ladprao–Sutthisan occupies this plot. The concepts assume a cleared site.');
       const mapStatus = page.locator('.viewer-status');
       await expect(mapStatus.getByText('3 fitting concepts', { exact: true })).toBeVisible();
       await expect(mapStatus).not.toHaveClass(/viewer-warning/);
@@ -600,6 +606,9 @@ for (const mobile of [false, true]) {
       await nav('Concepts');
       const waterReview = page.locator('[data-concept="courtyard"] .check-item.review').filter({ hasText: 'Water boundary and setback' });
       await expect(waterReview).toBeVisible();
+      await expect(waterReview).toContainText('The condo filing identifies a fishing pond south of the site.');
+      await expect(waterReview.getByRole('link', { name: 'ONEP monitoring report, neighboring land uses' }))
+        .toHaveAttribute('href', '/sources/onep-46447-chapter-1-pp5-8.pdf');
       await expect(picker.getByRole('button')).toHaveText(names);
       await expect(page.locator('.concept-card h3')).toHaveText(names);
       const view = page.viewportSize();
@@ -653,6 +662,7 @@ for (const mobile of [false, true]) {
       expect(plotChange.concepts.map((concept) => concept.id)).toEqual(['courtyard', 'garden']);
       await page.getByRole('button', { name: '3D view', exact: true }).click();
       await expect(selected).toHaveText('Taller Condo');
+      await expect(occupiedSite).toHaveCount(0);
       await nav('Concepts');
       const tallerCard = page.locator('[data-concept="taller-condo"]');
       await expect(tallerCard.locator('.check-item.review').filter({ hasText: 'Fire escape and discharge' })).toHaveCount(1);

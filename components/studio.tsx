@@ -136,7 +136,7 @@ function ConceptPanel({ option, concept, reason, active, selectable, needsSiteRe
 
 const sourceCards = [
   { name: 'District frontage letter', description: '22 October 2018. Confirms the 6.00 m public right-of-way at the filed north frontage of deed 3128.', url: sources.road },
-  { name: 'Planning office letter', description: '18 October 2018. Confirms Yo.7-10 for the deed.', url: sources.zoning },
+  { name: 'Planning office letter', description: '18 October 2018. Confirms Yo.7-10 and addresses the filed two-block condo.', url: sources.zoning },
   { name: 'Site plan and deed area', description: 'The filed plan for The Excel Ladprao–Sutthisan gives the 83.87 m frontage. The Land Office records 5,364 m².', url: sources.plan, detail: { name: 'Land Office letter', url: sources.area } },
   { name: 'Bangkok map layers', description: 'BMA 2025 footprints, roads, water and recorded building heights. Façade and roof-edge details are stylized. Buildings without recorded heights appear as outlines. Plan and 3D use the same display extract.', url: sources.basemap, detail: { name: 'Yo.7-10 polygon', url: sources.zoneGeometry } },
   { name: 'Filed condo · Buildings A and B', description: `ONEP monitoring report, chapter 1, pp. 5–8. Both blocks have eight storeys and measure 22.95 m to the roof deck. Block A has ${fixed.format(filedCondo.blocks[0].grossArea)} m² and Block B has ${fixed.format(filedCondo.blocks[1].grossArea)} m². Both classify as large. Together they count ${fixed.format(filedCondo.farArea)} m² toward FAR (${fixed.format(filedCondo.far)} : 1). Facing façades with openings would require ${filedBlockSpacing} m between blocks.`, url: sources.condoMonitoring,
@@ -597,6 +597,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <span className="parcel-id">{filedOutline && !draft ? 'Deed 3128' : 'Reference deed 3128'}</span>
           {!sheetExpanded && allowance && <span className="sheet-summary">Example · {fixed.format(allowance.floorArea)} m² GFA</span>}
         </div>
+        {filedOutline && !draft && <p className="project-site-note">The Excel Ladprao–Sutthisan occupies this plot. The concepts assume a cleared site.</p>}
       </header>
       <nav className="panel-nav" aria-label="Project sections">
         {panelSections.map(([id, name]) => <a key={id} href={`#${id}`} onClick={(event) => jumpToSection(event, id)}>{name}</a>)}
@@ -618,6 +619,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         <div id="envelope" className="panel-section" tabIndex={-1}>
           {evaluation?.fullAllowance && <section className="allowance-disclosure" aria-label="Full regulatory allowance">
             <h3>Full regulatory allowance unresolved</h3><p>{evaluation.fullAllowance.explanation}</p>
+            {filedOutline && !draft && <div className="rule-sources">
+              <a className="rule-source" href={sources.zoning} target="_blank" rel="noreferrer">2018 BMA planning letter for deed 3128<ArrowUpRight /></a>
+            </div>}
             {evaluation.explanation && evaluation.explanation.selectedHeight > 15 && <>
               <p><strong>Special building permit review</strong></p>
               <p>The modeled roof deck is above 15 m. Verify height from road level to the highest point. More than 15 m on that datum meets the special-building height criterion and requires calculation documents with the permit application.</p>

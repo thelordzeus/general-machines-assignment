@@ -615,6 +615,9 @@ await scenario('Nearby water without overlap requires a boundary and setback rev
       const water = checks.find(({ id }) => id === 'water-overlap');
       assert.equal(water.status, 'review');
       assert.match(water.requirement, /3 m, 6 m or 12 m/);
+      assert.ok(!water.sources.some(({ href }) => href.includes('onep-46447')), 'A custom plot does not inherit the filed pond evidence');
+      const planning = checks.find(({ id }) => id === 'full-allowance');
+      assert.ok(!planning.sources.some(({ href }) => href === '/sources/onep-8980-planning.pdf'), 'Planning letter applies to the filed site');
       assert.ok(water.sources.some(({ label, href }) => /§42/.test(label) && /#page=8$/.test(href)));
     }
   });
@@ -873,6 +876,10 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
     assert.equal(survey.status, 'review');
     assert.match(survey.requirement, /actual road level and the highest building points.*§49/);
     assert.ok(survey.sources.some(({ label, href }) => label.includes('§5(7)') && href.endsWith('#page=1')));
+    const planning = concept.checks.find(({ id }) => id === 'full-allowance');
+    assert.equal(planning.status, 'review');
+    assert.match(planning.requirement, /filed two-block condo could proceed with up to 10,000 m² per block/);
+    assert.ok(planning.sources.some(({ href }) => href === '/sources/onep-8980-planning.pdf'));
   }
   const specialBuilding = condo.checks.find(({ id }) => id === 'special-building');
   assert.equal(specialBuilding.status, 'review');

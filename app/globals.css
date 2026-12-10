@@ -132,6 +132,7 @@ svg { flex-shrink: 0; }
 .location { display: flex; align-items: center; gap: 5px; color: #4c6971; font-size: 11px; font-weight: 600; }
 .location svg { width: 13px; height: 13px; color: #247368; }
 .project-tags { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: #46616a; margin-top: 8px; font-size: 11px; font-weight: 570; }
+.project-site-note { margin-top: 6px; color: var(--muted); font-size: 11px; }
 .pill { display: inline-flex; width: max-content; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 650; line-height: 1.4; white-space: nowrap; }
 .zone-pill { color: #195948; background: #daeee5; border: 1px solid #cfe5db; }
 .sheet-summary, .sheet-handle, .sheet-toggle { display: none; }
