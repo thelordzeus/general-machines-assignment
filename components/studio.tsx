@@ -616,21 +616,6 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         </dl>
         {!filedRoad && <p className="reference-frontage">Reference deed 3128: {fixed.format(site.frontageWidth)} m at its filed frontage.</p>}
         <div id="envelope" className="panel-section" tabIndex={-1}>
-          {evaluation?.fullAllowance && <section className="allowance-disclosure" aria-label="Full regulatory allowance">
-            <h3>Full regulatory allowance unresolved</h3><p>{evaluation.fullAllowance.explanation}</p>
-            {filedOutline && !draft && <div className="rule-sources">
-              <a className="rule-source" href={sources.zoning} target="_blank" rel="noreferrer">2018 BMA planning letter for deed 3128<ArrowUpRight /></a>
-            </div>}
-            {evaluation.explanation && evaluation.explanation.selectedHeight > 15 && <>
-              <p><strong>Special building permit review</strong></p>
-              <p>The modeled roof deck is above 15 m. Verify height from road level to the highest point. More than 15 m on that datum meets the special-building height criterion and requires calculation documents with the permit application.</p>
-              <div className="rule-sources">
-                <a className="rule-source" href={sources.heightDatumLaw} target="_blank" rel="noreferrer">Bangkok ordinance §5(7)<ArrowUpRight /></a>
-                <a className="rule-source" href={sources.classificationLaw} target="_blank" rel="noreferrer">Bangkok ordinance §5(107)(c)<ArrowUpRight /></a>
-                <a className="rule-source" href={sources.buildingPermitLaw} target="_blank" rel="noreferrer">Bangkok ordinance §7<ArrowUpRight /></a>
-              </div>
-            </>}
-          </section>}
           <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
             failureFeedback={failureFeedback} drawing={draft !== null}
             onSelect={selectRule} onBasis={setRuleBasis} />

@@ -15,12 +15,13 @@ const isEvaluation = (response) => new URL(response.url()).pathname === '/api/ev
 const zoneBadge = (page) => page.locator('.project-tags .pill');
 const resetInputs = (page) => page.getByRole('button', { name: 'Reset all design inputs' });
 
-test('the filed apartment shows permit documents for the special-building height criterion', async ({ page }) => {
-  const disclosure = page.getByRole('region', { name: 'Full regulatory allowance' });
-  const permitReview = disclosure.getByText('Special building permit review', { exact: true });
+test('the allowance banner is gone while the filed apartment still shows permit checks', async ({ page }) => {
+  const banner = page.getByRole('heading', { name: 'Full regulatory allowance unresolved', exact: true });
   const roof = page.locator('.rule-lead');
   const floor = page.getByRole('spinbutton', { name: 'Floor-to-floor' });
-  const egress = page.locator('[data-concept="courtyard"] .check-item.review').filter({ hasText: 'Fire escape and discharge' });
+  const reviews = page.locator('[data-concept="courtyard"] .check-item.review');
+  const egress = reviews.filter({ hasText: 'Fire escape and discharge' });
+  await expect(banner).toHaveCount(0);
   await expect(egress).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Inputs', exact: true }).click();
@@ -28,7 +29,6 @@ test('the filed apartment shows permit documents for the special-building height
   for (const [floorHeight, roofHeight] of [['3.7', '14.8'], ['3.75', '15']]) {
     await floor.fill(floorHeight);
     await expect(roof).toContainText(`${roofHeight} m roof`);
-    await expect(permitReview).toHaveCount(0);
   }
 
   const evaluated = page.waitForResponse(isEvaluation);
@@ -37,20 +37,23 @@ test('the filed apartment shows permit documents for the special-building height
   expect(result.profileFloorArea).toBe(1_000);
   expect(result.concepts[0].allowance.floorArea).toBeLessThanOrEqual(1_000);
   await expect(roof).toContainText('15.2 m roof');
-  await expect(disclosure).toContainText('Full regulatory allowance unresolved');
-  await expect(disclosure).toContainText('filed two-block condo could proceed with up to 10,000 m² per block');
-  await expect(disclosure.getByRole('link', { name: '2018 BMA planning letter for deed 3128', exact: true }))
-    .toHaveAttribute('href', '/sources/onep-8980-planning.pdf');
-  await expect(permitReview).toBeVisible();
-  await expect(disclosure).toContainText('Verify height from road level to the highest point.');
-  await expect(disclosure).toContainText('calculation documents');
-  await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §5(7)', exact: true }))
-    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=1');
-  await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §5(107)(c)', exact: true }))
-    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=6');
-  await expect(disclosure.getByRole('link', { name: 'Bangkok ordinance §7', exact: true }))
-    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=7');
+  await expect(banner).toHaveCount(0);
+
   await page.getByRole('link', { name: 'Concepts', exact: true }).click();
+  const allowanceReview = reviews.filter({ hasText: 'Full regulatory allowance' });
+  await expect(allowanceReview).toContainText('filed two-block condo could proceed with up to 10,000 m² per block');
+  await expect(allowanceReview.getByRole('link', { name: '2018 BMA planning letter for deed 3128', exact: true }))
+    .toHaveAttribute('href', '/sources/onep-8980-planning.pdf');
+  const permitReview = reviews.filter({ hasText: 'Special building review' });
+  await expect(permitReview).toBeVisible();
+  await expect(permitReview).toContainText('more than 15 m from road level to the highest point');
+  await expect(permitReview).toContainText('requires calculations');
+  await expect(permitReview.getByRole('link', { name: 'Bangkok ordinance §5(7), road datum and highest point', exact: true }))
+    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=1');
+  await expect(permitReview.getByRole('link', { name: 'Bangkok ordinance §5(107)(c), special-building classification', exact: true }))
+    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=6');
+  await expect(permitReview.getByRole('link', { name: 'Bangkok ordinance §7, permit calculations', exact: true }))
+    .toHaveAttribute('href', '/sources/bangkok-building-ordinance-2001.pdf#page=7');
   await expect(egress).toBeVisible();
   await expect(egress.getByRole('link', { name: 'Ministerial Regulation 55 §27' }))
     .toHaveAttribute('href', /1792382006_7336\.pdf#page=6$/);
@@ -640,6 +643,7 @@ for (const mobile of [false, true]) {
 
       await picker.getByRole('button', { name: 'Taller Condo', exact: true }).click();
       await expect(page.locator('#envelope .rule-lead')).toContainText('Surface parking');
+      await expect(page.getByRole('heading', { name: 'Full regulatory allowance unresolved', exact: true })).toHaveCount(0);
       await nav('Inputs');
       await expect(page.locator('.setback-summary')).toContainText('3 m');
       const roadEvaluation = page.waitForResponse((response) => isEvaluation(response) && response.request().postDataJSON().roadWidth === 8);

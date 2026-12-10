@@ -163,10 +163,7 @@ svg { flex-shrink: 0; }
 .segmented button:hover:not(:disabled) { color: var(--accent); }
 
 .allowance-summary { margin-top: 8px; background: #f5faf8; padding: 10px 11px; border: 1px solid var(--border); border-radius: 12px; }
-.allowance-disclosure { padding: 10px 12px; margin-bottom: 8px; border: 1px solid #e5d7b8; border-radius: 10px; background: var(--amber-bg); color: #624623; }
-.allowance-disclosure h3 { font-size: 13px; }
-.allowance-disclosure p, .reference-frontage { margin-top: 4px; font-size: 11px; }
-.reference-frontage { margin-bottom: 10px; color: var(--muted); }
+.reference-frontage { margin: 4px 0 10px; color: var(--muted); font-size: 11px; }
 .open-space-breakdown { margin-top: 10px; font-size: 11px; }
 .open-space-breakdown h4 { font-size: 12px; }
 .open-space-breakdown dl { display: grid; gap: 7px; margin-top: 5px; }
