@@ -83,8 +83,16 @@ function verifyPlantingRings(region) {
     const sides = polygon.flatMap((ring) => ring.map((point, index) => [point, ring[(index + 1) % ring.length]]));
     for (const [i, [a, b]] of sides.entries()) {
       for (const [c, d] of sides.slice(i + 1)) {
-        assert.ok(!(opposite(orientation(a, b, c), orientation(a, b, d)) && opposite(orientation(c, d, a), orientation(c, d, b))),
+        const first = orientation(a, b, c);
+        const second = orientation(a, b, d);
+        assert.ok(!(opposite(first, second) && opposite(orientation(c, d, a), orientation(c, d, b))),
           'Planting edges do not cross within or between rings');
+        if (Math.abs(first) < 1e-9 && Math.abs(second) < 1e-9) {
+          const axis = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]) ? 0 : 1;
+          const start = Math.max(Math.min(a[axis], b[axis]), Math.min(c[axis], d[axis]));
+          const end = Math.min(Math.max(a[axis], b[axis]), Math.max(c[axis], d[axis]));
+          assert.ok(end - start < 1e-9, 'Planting edges do not share a positive-length segment');
+        }
       }
     }
   }
@@ -692,11 +700,39 @@ for (const mirror of [1, -1]) {
       verifyFits(result, input);
       for (const concept of result.concepts) {
         verifyCompactStreetFacade(concept, input);
+        verifyPlantingGeometry(concept, result.siteReview.waterOverlap);
         assert.equal(concept.parking.length, 16);
         closeTo(concept.floorArea, 1_999.87, 'The roadward plate retains the study floor area');
         const parking = [concept.accessLane, ...concept.parking].map((ring) => [ring]);
         assert.equal(clippedArea([[concept.footprint]], parking, clipping.ClipType.ctIntersection, 1_000_000), 0,
           'The roadward plate stays clear of the actual aisle and bays');
+      }
+    });
+}
+
+for (const mirror of [1, -1]) {
+  const angle = 0.179;
+  const parcel = deepCompactLot.map(([x, y]) => [mirror * x * Math.cos(angle) - y * Math.sin(angle),
+    mirror * x * Math.sin(angle) + y * Math.cos(angle)]);
+  await scenario(`Rotated four-storey Compact has valid planting${mirror === -1 ? ' (reflected)' : ''}`,
+    parcel, { storeys: 4 }, (result, input) => {
+      verifyFits(result, input);
+      assert.equal(result.siteReview.waterOverlapArea, 0);
+      for (const concept of result.concepts) {
+        assert.equal(concept.parking.length, 16);
+        closeTo(concept.floorArea, 1_999.87, 'The rotated roadward plate retains its floor area');
+        verifyPlantingGeometry(concept, result.siteReview.waterOverlap);
+        const example = concept.explanation.examplePlanting;
+        for (const planting of [concept.planting, example]) {
+          assert.ok(Math.abs(regionArea(planting) - 11_047.6325) < 0.005, 'Planting matches the independently measured dry area');
+          assert.equal(planting.flatMap(([, ...holes]) => holes).length, 1, 'The enclosed building hole is preserved');
+        }
+        const parking = [...concept.paving, ...[concept.accessLane, ...concept.parking].map((ring) => [ring])];
+        for (const [planting, mass] of [[concept.planting, [[concept.footprint]]],
+          [example, concept.allowance.region], [concept.allowance.planting, concept.allowance.region]]) {
+          assert.ok(clippedArea(planting, [...parking, ...mass], clipping.ClipType.ctIntersection, 1_000_000) < 0.005,
+            'Planting excludes the actual parking and building masks');
+        }
       }
     });
 }
@@ -814,6 +850,7 @@ const filedRules = await scenario('Filed example geometry, governing plate, GFA 
   closeTo(result.concepts[0].allowance.footprintArea, 666.64, 'Default example floor plate');
   closeTo(result.concepts[0].allowance.floorArea, 1_999.92, 'Default example gross floor area');
   assert.deepEqual(result.concepts.map(({ floorArea, storeys }) => [floorArea, storeys]), [[1_860, 3], [1_665, 3]]);
+  for (const concept of result.concepts) verifyPlantingGeometry(concept, result.siteReview.waterOverlap);
   const condo = verifyTallerCondo(result, input);
   assert.equal(condo.storeys, 8);
   assert.equal(condo.height, 22.95);

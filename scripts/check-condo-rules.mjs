@@ -1,9 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { subtract, subtractPlanting } from '../lib/clipping.ts';
 import { condoFrontage } from '../lib/condo-frontage.ts';
 import { allAroundClearance, classifyBlock, classifyScheme, filedCondoBlocks, openingFacadeSpacing, parkingBayMinimum } from '../lib/condo-rules.ts';
-import { bounds, rectangle, ringRegion } from '../lib/geometry.ts';
+import { areaOf, bounds, rectangle, ringRegion } from '../lib/geometry.ts';
 import { mappedRoadJunctions } from '../lib/road-context.ts';
+
+test('planting reclips a cutout that shares a positive-length edge with the shell', () => {
+  const ground = ringRegion([[50.0436, -51.9195], [23.3368, 95.6838], [-55.385, 81.4402], [-28.6782, -66.1632]]);
+  const occupied = ringRegion([[-47.6578160582081, 38.73361032181228], [-55.38499685079691, 81.4401751216021],
+    [-41.75368267574868, 39.801884164105665]]);
+  const result = subtractPlanting(ground, occupied);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].length, 1, 'The cutout joins the shell as a notch');
+  assert.ok(Math.abs(areaOf(result) - 11_869.80371218) < 0.005, 'The occupied area remains excluded');
+});
+
+test('planting preserves a point-touching hole and a small disjoint component', () => {
+  const ground = [[rectangle(0, 0, 20, 20)], [rectangle(30, 30, 30.001, 30.002)]];
+  const occupied = ringRegion([[5, 0], [6, 1], [5, 2], [4, 1]]);
+  const result = subtractPlanting(ground, occupied);
+  assert.deepEqual(result, subtract(ground, occupied), 'Valid coarse clipping retains its precision');
+  assert.equal(result.length, 2);
+  assert.equal(result.flatMap(([, ...holes]) => holes).length, 1);
+  assert.ok(Math.abs(Math.min(...result.map((polygon) => areaOf([polygon]))) - 0.000002) < 1e-10);
+});
 
 test('large-building status uses the strict area and inclusive height thresholds', () => {
   for (const [height, gfa, large] of [

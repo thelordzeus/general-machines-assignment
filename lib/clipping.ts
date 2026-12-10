@@ -43,13 +43,20 @@ function orientation(a: IntPoint, b: IntPoint, c: IntPoint) {
   return (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
 }
 
-function hasCrossingEdges(rings: Paths) {
+function hasPositiveOverlap(a: number, b: number, c: number, d: number) {
+  return Math.max(Math.min(a, b), Math.min(c, d)) < Math.min(Math.max(a, b), Math.max(c, d));
+}
+
+function hasInvalidEdges(rings: Paths) {
   const sides = rings.flatMap((path) => path.map((point, index) => [point, path[(index + 1) % path.length]] as const));
   for (const [index, [a, b]] of sides.entries()) {
     for (let next = index + 1; next < sides.length; next++) {
       const [c, d] = sides[next];
-      // Strict signs allow shared endpoints and check on the integer grid.
-      if (orientation(a, b, c) * orientation(a, b, d) < 0 && orientation(c, d, a) * orientation(c, d, b) < 0) return true;
+      const first = orientation(a, b, c);
+      const second = orientation(a, b, d);
+      if (first * second < 0 && orientation(c, d, a) * orientation(c, d, b) < 0) return true;
+      // Rings can meet at a point. A shared segment requires refinement.
+      if (first === 0 && second === 0 && (hasPositiveOverlap(a.X, b.X, c.X, d.X) || hasPositiveOverlap(a.Y, b.Y, c.Y, d.Y))) return true;
     }
   }
   return false;
@@ -60,9 +67,9 @@ export function subtractPlanting(ground: Region, occupied: Region): Region {
   const polygons = planting.map((polygon) => paths([polygon]));
   const escapedHole = polygons.some(([shell, ...holes]) => holes.some((hole) =>
     hole.some((point) => Clipper.PointInPolygon(point, shell) === 0)));
-  // At an angled entrance, rounding can cross the edge of a hole or reconnect
-  // the shell across itself. Recompute the difference from the original masks.
-  return escapedHole || hasCrossingEdges(polygons.flat())
+  // Rounding an angled entrance can leave its cutout crossing or sharing a
+  // shell edge. Recompute the difference from the original masks.
+  return escapedHole || hasInvalidEdges(polygons.flat())
     ? clip(ClipType.ctDifference, ground, occupied, grid * 1_000) : planting;
 }
 
