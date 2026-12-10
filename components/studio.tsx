@@ -597,7 +597,6 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <span className="parcel-id">{filedOutline && !draft ? 'Deed 3128' : 'Reference deed 3128'}</span>
           {!sheetExpanded && allowance && <span className="sheet-summary">Example · {fixed.format(allowance.floorArea)} m² GFA</span>}
         </div>
-        {filedOutline && !draft && <p className="project-site-note">The Excel Ladprao–Sutthisan occupies this plot. The concepts assume a cleared site.</p>}
       </header>
       <nav className="panel-nav" aria-label="Project sections">
         {panelSections.map(([id, name]) => <a key={id} href={`#${id}`} onClick={(event) => jumpToSection(event, id)}>{name}</a>)}

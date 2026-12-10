@@ -596,9 +596,7 @@ for (const mobile of [false, true]) {
       ];
       await expect(model).toBeVisible();
       await expect(selected).toHaveText(names[0]);
-      const occupiedSite = page.locator('.project-site-note');
-      await expect(occupiedSite).toBeVisible();
-      await expect(occupiedSite).toHaveText('The Excel Ladprao–Sutthisan occupies this plot. The concepts assume a cleared site.');
+      await expect(page.getByText('The concepts assume a cleared site.')).toHaveCount(0);
       const mapStatus = page.locator('.viewer-status');
       await expect(mapStatus.getByText('3 fitting concepts', { exact: true })).toBeVisible();
       await expect(mapStatus).not.toHaveClass(/viewer-warning/);
@@ -662,7 +660,6 @@ for (const mobile of [false, true]) {
       expect(plotChange.concepts.map((concept) => concept.id)).toEqual(['courtyard', 'garden']);
       await page.getByRole('button', { name: '3D view', exact: true }).click();
       await expect(selected).toHaveText('Taller Condo');
-      await expect(occupiedSite).toHaveCount(0);
       await nav('Concepts');
       const tallerCard = page.locator('[data-concept="taller-condo"]');
       await expect(tallerCard.locator('.check-item.review').filter({ hasText: 'Fire escape and discharge' })).toHaveCount(1);
