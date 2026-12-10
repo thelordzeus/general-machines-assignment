@@ -675,6 +675,37 @@ for (const mobile of [false, true]) {
   });
 }
 
+test('BMA source links open hosted extracts without the BMA server', async ({ page, context }) => {
+  await context.route('https://cpudgiapp.bangkok.go.th/**', (route) => route.abort());
+  await page.getByRole('link', { name: 'Sources', exact: true }).click();
+
+  const [mapSource] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('link', { name: 'Bangkok map layers', exact: true }).click(),
+  ]);
+  await expect(mapSource).toHaveURL(new URL('/sources/bma-map', page.url()).href);
+  await expect(mapSource.getByRole('heading', { name: 'Bangkok map layers', exact: true })).toBeVisible();
+  const neighborhoodLink = mapSource.getByRole('link', { name: 'Download neighborhood map data (JSON)' });
+  await expect(neighborhoodLink).toBeVisible();
+  const neighborhood = await mapSource.request.get(new URL(await neighborhoodLink.getAttribute('href'), mapSource.url()).href);
+  expect(neighborhood.ok()).toBe(true);
+  const { buildings, roadLines, water } = await neighborhood.json();
+  expect(buildings.length).toBeGreaterThan(0);
+  expect(roadLines.length).toBeGreaterThan(0);
+  expect(water.length).toBeGreaterThan(0);
+
+  const [zoneSource] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('link', { name: 'Yo.7-10 polygon', exact: true }).click(),
+  ]);
+  await expect(zoneSource).toHaveURL(new URL('/sources/bma-map#zoning', page.url()).href);
+  const zoneLink = zoneSource.getByRole('link', { name: 'Download site data and zoning polygon (JSON)' });
+  await expect(zoneLink).toBeVisible();
+  const site = await zoneSource.request.get(new URL(await zoneLink.getAttribute('href'), zoneSource.url()).href);
+  expect(site.ok()).toBe(true);
+  expect((await site.json()).zone.length).toBeGreaterThan(0);
+});
+
 async function drawReviewPlot(page, parcel, zoomOut = 0) {
   await page.getByRole('button', { name: 'Draw plot', exact: true }).click();
   for (let step = 0; step < zoomOut; step++) {
