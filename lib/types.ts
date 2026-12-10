@@ -41,17 +41,18 @@ export interface OpenSpaceTest {
 }
 
 export interface Concept {
-  id: 'courtyard' | 'garden';
+  id: 'courtyard' | 'taller-condo' | 'garden';
   name: string;
   description: string;
   footprint: Ring;
+  storeys: number;
   floorArea: number;
   height: number;
   footprintArea: number;
   openArea: number;
   plantedArea: number;
   far: number;
-  units: number;
+  units: number | null;
   paving: Region;
   planting: Region;
   parking: Ring[];
@@ -136,7 +137,7 @@ export interface SiteReview {
   mapCoverage: 'complete' | 'partial' | 'outside';
 }
 
-export interface Evaluation {
+export interface StudyEvaluation {
   status: 'ready' | 'outside-zone' | 'outside-profile' | 'no-fit';
   message?: string;
   area: number;
@@ -165,6 +166,10 @@ export interface Evaluation {
   };
   envelope: EnvelopeBand[];
   concepts: Concept[];
+}
+
+export interface Evaluation extends StudyEvaluation {
+  tallerCondo: StudyEvaluation;
 }
 
 export interface ContextBuilding {

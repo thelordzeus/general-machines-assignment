@@ -47,8 +47,12 @@ export const envelopeRules: Record<EnvelopeRuleId, RuleDetails> = {
     source: sources.sideLaw, sourceLabel: 'Bangkok ordinance §§54–55', highlight: 'Private-edge setback strips',
   },
   'street-height': {
-    name: 'Street-height plane', shortName: 'Street height', unit: 'm', limitLabel: 'Plane limit at nearest roof edge', usedLabel: 'Roof height',
+    name: 'Street-height plane', shortName: 'Street height', unit: 'm', limitLabel: 'Modeled plane limit at nearest roof edge', usedLabel: 'Modeled roof deck height',
     source: sources.buildingLaw, sourceLabel: 'Bangkok ordinance §49', highlight: 'Opposite road edge and height plane',
+    sources: [
+      { label: 'Bangkok ordinance §49', href: sources.buildingLaw },
+      { label: 'Bangkok ordinance §5(7), road datum and highest point', href: sources.heightDatumLaw },
+    ],
   },
   far: {
     name: 'Floor area ratio', shortName: 'FAR', unit: 'm² GFA', limitLabel: 'Maximum gross floor area', usedLabel: 'Gross floor area used',

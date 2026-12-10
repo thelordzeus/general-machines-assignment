@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { bounds, frontageRun } from '@/lib/geometry';
-import type { Concept, ElevatedPoint, Evaluation, MapContext, Point, Polygon, Region, Ring, Scenario } from '@/lib/types';
+import type { Concept, ElevatedPoint, MapContext, Point, Polygon, Region, Ring, Scenario, StudyEvaluation } from '@/lib/types';
 import { cityBuildings, mapEdges } from './context-3d';
 
 export interface CameraArrival {
@@ -21,7 +21,7 @@ interface Props {
   neighborhoodReady: boolean;
   arrival: RefObject<CameraArrival>;
   scenario: Scenario;
-  evaluation: Evaluation | null;
+  evaluation: StudyEvaluation | null;
   concept: Concept | null;
   overlay: RuleOverlay | null;
   showEnvelope: boolean;
@@ -414,8 +414,8 @@ export function Scene3D({ context, neighborhoodReady, arrival, scenario, evaluat
       surface(group, concept.paving, '#68776c', 0.08);
       for (const bay of concept.parking) trace(group, bay, '#baccc0', 0.1);
       extrude(group, [concept.footprint], concept.height, needsSiteReview ? '#e4c080' : '#aee0b4', needsSiteReview ? '#aa8559' : '#76ba9b');
-      for (let i = 1; i <= scenario.storeys; i++) {
-        trace(group, concept.footprint, needsSiteReview ? '#ffebc0' : '#dbffe6', i * scenario.floorHeight + 0.026, true, 0.82);
+      for (let i = 1; i <= concept.storeys; i++) {
+        trace(group, concept.footprint, needsSiteReview ? '#ffebc0' : '#dbffe6', i * concept.height / concept.storeys + 0.026, true, 0.82);
       }
     }
 
@@ -436,8 +436,8 @@ export function Scene3D({ context, neighborhoodReady, arrival, scenario, evaluat
     if (showEnvelope && concept) {
       for (const polygon of concept.allowance.region) {
         volume(group, polygon, () => concept.allowance.height, overlay !== null);
-        for (let level = 1; level < scenario.storeys; level++) {
-          for (const ring of polygon) trace(group, ring, '#8ae4db', level * scenario.floorHeight, true, 0.26);
+        for (let level = 1; level < concept.storeys; level++) {
+          for (const ring of polygon) trace(group, ring, '#8ae4db', level * concept.allowance.height / concept.storeys, true, 0.26);
         }
       }
     }

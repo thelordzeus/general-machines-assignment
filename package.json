@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
     "test:map": "tsc -p tsconfig.map-tests.json && node --test .map-tests/scripts/check-map-display.mjs",
+    "test:rules": "tsc -p tsconfig.map-tests.json && node --test .map-tests/scripts/check-condo-rules.mjs",
     "test:scenarios": "node scripts/check-scenarios.mjs",
     "test:studio": "playwright test scripts/check-studio.spec.mjs --workers=1",
     "typecheck": "next typegen && tsc --noEmit",

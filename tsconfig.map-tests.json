@@ -9,5 +9,5 @@
     "rewriteRelativeImportExtensions": true,
     "rootDir": "."
   },
-  "include": ["scripts/check-map-display.mjs"]
+  "include": ["scripts/check-map-display.mjs", "scripts/check-condo-rules.mjs"]
 }

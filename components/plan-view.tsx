@@ -4,7 +4,7 @@ import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
 import { frontageRun } from '@/lib/geometry';
-import type { Concept, Evaluation, MapContext, Point, Region, Ring, Scenario } from '@/lib/types';
+import type { Concept, MapContext, Point, Region, Ring, Scenario, StudyEvaluation } from '@/lib/types';
 
 function path(ring: Ring) {
   return ring.length ? `M ${ring.map(([x, y]) => `${x},${-y}`).join(' L ')} Z` : '';
@@ -43,7 +43,7 @@ interface Props {
   context: MapContext;
   zone: Region;
   scenario: Scenario;
-  evaluation: Evaluation | null;
+  evaluation: StudyEvaluation | null;
   concept: Concept | null;
   overlay: RuleOverlay | null;
   showEnvelope: boolean;
@@ -61,7 +61,7 @@ interface Props {
   onDrawPoint: (point: Point) => void;
 }
 
-type Gesture = { id: number; releaseLayout?: () => void } & (
+type Gesture = { id: number; viewport: Point; releaseLayout?: () => void } & (
   | { corner: number; offset: Point }
   | { corner: null; start: Point; center: Point; moved: boolean }
 );
@@ -69,6 +69,11 @@ type Gesture = { id: number; releaseLayout?: () => void } & (
 const directions: Record<string, Point> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
 };
+
+function viewportSize(): Point {
+  const viewport = window.visualViewport;
+  return viewport ? [viewport.width, viewport.height] : [window.innerWidth, window.innerHeight];
+}
 
 export function PlanView({
   context, zone, scenario, evaluation, concept, overlay, showEnvelope, showContext, needsSiteReview, selectedVertex, zoom,
@@ -91,6 +96,18 @@ export function PlanView({
     active?.releaseLayout?.();
   }, []);
 
+  const cancelResizedGesture = useCallback(() => {
+    const active = gesture.current;
+    if (!active) return;
+    const [width, height] = viewportSize();
+    if (width === active.viewport[0] && height === active.viewport[1]) return;
+
+    // A viewport resize remaps screen coordinates even while Studio holds the scene's insets.
+    endGesture();
+    const node = svg.current;
+    if (node?.hasPointerCapture(active.id)) node.releasePointerCapture(active.id);
+  }, [endGesture]);
+
   useLayoutEffect(() => {
     const node = svg.current;
     if (!node) return;
@@ -102,11 +119,16 @@ export function PlanView({
       setSize((previous) => previous[0] === width && previous[1] === height ? previous : [width, height]);
     });
     observer.observe(node);
+    const viewport = window.visualViewport;
+    window.addEventListener('resize', cancelResizedGesture);
+    viewport?.addEventListener('resize', cancelResizedGesture);
     return () => {
       observer.disconnect();
+      window.removeEventListener('resize', cancelResizedGesture);
+      viewport?.removeEventListener('resize', cancelResizedGesture);
       endGesture();
     };
-  }, [endGesture]);
+  }, [cancelResizedGesture, endGesture]);
 
   function plotPoint(event: PointerEvent<SVGSVGElement>): Point | null {
     const matrix = svg.current?.getScreenCTM();
@@ -120,7 +142,7 @@ export function PlanView({
     const point = plotPoint(event);
     if (!point) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const gestureStart = { id: event.pointerId, releaseLayout: onGestureStart() };
+    const gestureStart = { id: event.pointerId, viewport: viewportSize(), releaseLayout: onGestureStart() };
     const start: Point = [event.clientX, event.clientY];
     if (!draft) {
       let corner = -1;
@@ -143,6 +165,7 @@ export function PlanView({
   }
 
   function move(event: PointerEvent<SVGSVGElement>) {
+    cancelResizedGesture();
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
     if (active.corner !== null) {
@@ -159,6 +182,7 @@ export function PlanView({
   }
 
   function finish(event: PointerEvent<SVGSVGElement>) {
+    cancelResizedGesture();
     const active = gesture.current;
     if (!active || active.id !== event.pointerId) return;
     const point = draft && active.corner === null && !active.moved ? plotPoint(event) : null;

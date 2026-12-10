@@ -1,5 +1,5 @@
 import { envelopeRules } from './envelope-rules';
-import type { Concept, ElevatedLine, EnvelopeRuleId, Evaluation, HeightPlane, Region, RuleBasis } from './types';
+import type { Concept, ElevatedLine, EnvelopeRuleId, HeightPlane, Region, RuleBasis, StudyEvaluation } from './types';
 
 interface OverlayStyle {
   label: string;
@@ -9,10 +9,10 @@ interface OverlayStyle {
 export type RuleOverlay = OverlayStyle & (
   | { kind: 'ground'; region: Region }
   | { kind: 'floors'; region: Region; height: number; storeys: number }
-  | { kind: 'height'; plane: HeightPlane; cut: ElevatedLine | null; clearance: ElevatedLine | null; road: Evaluation['road']['far'] }
+  | { kind: 'height'; plane: HeightPlane; cut: ElevatedLine | null; clearance: ElevatedLine | null; road: StudyEvaluation['road']['far'] }
 );
 
-export function ruleOverlay(id: EnvelopeRuleId, basis: RuleBasis, evaluation: Evaluation, concept: Concept | null): RuleOverlay | null {
+export function ruleOverlay(id: EnvelopeRuleId, basis: RuleBasis, evaluation: StudyEvaluation, concept: Concept | null): RuleOverlay | null {
   const shape = evaluation.explanation;
   if (!shape) return null;
   const label = envelopeRules[id].highlight;
