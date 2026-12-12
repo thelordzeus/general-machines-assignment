@@ -1,6 +1,8 @@
 import { ArrowUpRight, Layers3 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { largeBuildingParkingAreaPerBay } from '@/lib/condo-rules';
 import { envelopeRuleIds, envelopeRules, ruleStatusLabel } from '@/lib/envelope-rules';
+import { areaOf } from '@/lib/geometry';
 import type { Concept, EnvelopeRuleId, OpenSpaceTest, RuleBasis, StudyEvaluation } from '@/lib/types';
 
 const areaNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
@@ -34,6 +36,11 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
   const allowance = concept?.allowance;
   const active = selected && rules ? { rule: envelopeRules[selected], result: rules[selected] } : null;
   const reading = active?.result[basis];
+  const condoLayout = selected === 'layout' && concept?.id === 'taller-condo' && reading?.used != null ? {
+    ground: areaOf(concept.explanation.layoutArea),
+    plate: reading.used,
+    parkingCap: concept.parking.length * largeBuildingParkingAreaPerBay / concept.storeys,
+  } : null;
   const number = active?.rule.unit === 'm' ? distanceNumber : detailNumber;
   const measured = (value: number | null) => value == null ? '—' : `${number.format(value)} ${active?.rule.unit}`;
   const sourceLinks = active ? active.result.sources ?? active.rule.sources ?? [{ label: active.rule.sourceLabel, href: active.rule.source }] : [];
@@ -42,7 +49,7 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
   return <section className="card rule-panel" aria-labelledby="rule-panel-title" aria-busy={pending}>
     <header className="panel-heading">
       <div className="panel-title"><Layers3 /><h2 id="rule-panel-title">What limits this study?</h2></div>
-      {shape && <button type="button" className="button combined-rule" aria-pressed={selected === null} onClick={() => onSelect(null)}>Combined</button>}
+      {shape && <button type="button" data-usage="combined-rules" className="button combined-rule" aria-pressed={selected === null} onClick={() => onSelect(null)}>Combined</button>}
     </header>
     {shape && rules ? <div className="rule-panel-body">
       {concept && allowance ? <div className="rule-lead">
@@ -61,8 +68,8 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
       </dl>
       {concept && <>
         <div className="segmented rule-basis" role="group" aria-label="Rule measurements describe">
-          <button type="button" aria-pressed={basis === 'example'} onClick={() => onBasis('example')}>Study example</button>
-          <button type="button" aria-pressed={basis === 'concept'} aria-describedby={basis === 'concept' ? 'rule-basis-note' : undefined}
+          <button type="button" data-usage="study-example" aria-pressed={basis === 'example'} onClick={() => onBasis('example')}>Study example</button>
+          <button type="button" data-usage="selected-concept" aria-pressed={basis === 'concept'} aria-describedby={basis === 'concept' ? 'rule-basis-note' : undefined}
             onClick={() => onBasis('concept')}>Selected concept</button>
         </div>
         {basis === 'concept' && <p className="rule-basis-note" id="rule-basis-note">
@@ -71,7 +78,7 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
       </>}
       <div className="rule-options" role="group" aria-label="Envelope rules">
         {envelopeRuleIds.map((id) => <button type="button" key={id} aria-pressed={selected === id}
-          aria-controls="rule-reading" data-rule={id} data-status={rules[id].status} onClick={() => onSelect(id)}>
+          aria-controls="rule-reading" data-usage={`rule-${id}`} data-rule={id} data-status={rules[id].status} onClick={() => onSelect(id)}>
           <span className="rule-option-name">{envelopeRules[id].shortName}</span>
           <span className="rule-option-status">{ruleStatusLabel[rules[id].status]}</span>
         </button>)}
@@ -82,14 +89,20 @@ export function EnvelopeRulesPanel({ evaluation, concept, selected, basis, pendi
             <h3>{active.rule.name}</h3>
             <span>{concept ? (basis === 'example' ? 'Study example' : concept.name) : 'Scenario limits'}</span>
           </div>
-          <dl>
+          <dl>{condoLayout ? <>
+            <div><dt>Connected ground after paving</dt><dd>{measured(condoLayout.ground)}</dd></div>
+            <div><dt>Floor plate used</dt><dd>{measured(condoLayout.plate)}</dd></div>
+            <div><dt>Connected ground remaining</dt><dd>{measured(condoLayout.ground - condoLayout.plate)}</dd></div>
+            <div><dt>Modeled parking footprint cap</dt><dd>{measured(condoLayout.parkingCap)}</dd></div>
+            <div><dt>Margin under parking cap</dt><dd>{measured(condoLayout.parkingCap - condoLayout.plate)}</dd></div>
+          </> : <>
             <div><dt>{active.rule.limitLabel}</dt><dd>{measured(reading.limit)}</dd></div>
             <div><dt>{active.rule.usedLabel}</dt><dd>{measured(reading.used)}</dd></div>
             <div><dt>Remaining margin</dt><dd>{measured(reading.margin)}</dd></div>
             {active.result.footprintLimit !== null && active.rule.unit !== 'm' && <div>
               <dt>Footprint cap from this rule</dt><dd>{detailNumber.format(active.result.footprintLimit)} m²</dd>
             </div>}
-          </dl>
+          </>}</dl>
           {reading.notes?.map((note) => <p key={note} className="rule-detail-note">{note}</p>)}
           {selected === 'street-height' && <p className="rule-detail-note">The plane rises 2 m per metre from the modeled opposite road edge.{concept && ' The vertical line marks clearance above the nearest roof point.'}</p>}
           {selected === 'planting' && <p className="rule-detail-note">The highlight shows unpaved open ground. At least half the open ground must be plantable.</p>}

@@ -1,0 +1,52 @@
+.page {
+  width: min(100%, 45rem);
+  margin-inline: auto;
+  padding: clamp(1rem, 5vw, 3rem);
+  font-size: 1rem;
+}
+
+.page a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+.page > a {
+  color: var(--soft-accent);
+}
+
+.page article {
+  margin-top: 1rem;
+  padding: clamp(1.25rem, 5vw, 2.25rem);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--paper);
+}
+
+.page h1 {
+  font-size: clamp(1.75rem, 5vw, 2.25rem);
+  letter-spacing: -.035em;
+  line-height: 1.15;
+}
+
+.page h2 {
+  font-size: 1.125rem;
+}
+
+.page p {
+  margin-top: .5rem;
+  color: var(--muted);
+}
+
+.page section {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.page ul {
+  display: grid;
+  gap: .35rem;
+  margin: .75rem 0 0;
+  padding-left: 1.2rem;
+}

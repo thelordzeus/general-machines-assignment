@@ -1,5 +1,5 @@
 import { ArrowRight, Check, ChevronRight, CircleAlert, Clock3 } from 'lucide-react';
-import { bounds, edges, signedArea } from '@/lib/geometry';
+import { areaOf, bounds, edges, signedArea } from '@/lib/geometry';
 import type { Concept, Point } from '@/lib/types';
 
 const area = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
@@ -21,11 +21,14 @@ export function CheckSummary({ concept, open }: { concept: Concept; open: () => 
 export function StudyOverview({ concept, plotArea, onChecks, onEnvelope }: {
   concept: Concept; plotArea: number; onChecks: () => void; onEnvelope: () => void;
 }) {
+  const pavingArea = areaOf(concept.paving);
+  const unpavedWater = concept.openArea - concept.plantedArea - pavingArea;
   const surfaces = [
     { label: 'Building footprint', area: concept.footprintArea, color: 'var(--pine)' },
     { label: 'Planted area', area: concept.plantedArea, color: '#9aba75' },
-    { label: 'Paving & parking', area: Math.max(0, concept.openArea - concept.plantedArea), color: '#d3d1c8' },
+    { label: 'Paving & parking', area: pavingArea, color: '#d3d1c8' },
   ];
+  if (unpavedWater > 0.01) surfaces.push({ label: 'Mapped water', area: unpavedWater, color: '#93c4d3' });
   const number = (value: number) => area.format(value);
   return <>
     <div className="overview-block concept-overview">
@@ -37,7 +40,7 @@ export function StudyOverview({ concept, plotArea, onChecks, onEnvelope }: {
         <div>Gross floor area<strong>{number(concept.floorArea)} <small>m²</small></strong></div>
         <div>Height<strong>{Number(concept.height.toFixed(3))} <small>m</small></strong></div>
         <div>Storeys<strong>{concept.storeys}</strong></div>
-        {concept.units > 0 && <div>Units<strong>{concept.units}</strong></div>}
+        {concept.units !== null && concept.units > 0 && <div>Units<strong>{concept.units}</strong></div>}
         <div>Parking<strong>{concept.parking.length}</strong></div>
       </div>
     </div>

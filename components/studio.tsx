@@ -7,11 +7,13 @@ import {
   ArrowUpRight, Box, Check, ChevronDown, ChevronUp, CircleAlert, Clock3, Compass, Crosshair,
   Layers3, Map, MapPin, Minus, Mouse, PanelRightClose, PanelRightOpen, PencilLine, Plus, RotateCcw,
   SlidersHorizontal, Sun, Undo2, X, Scan, Ratio, Route, TreePine, SunMedium, Sunset, Moon, MousePointer2,
-  TriangleAlert, ChevronRight, Maximize, Minimize, Hand, Orbit, FileText,
+  TriangleAlert, Maximize, Minimize, Hand, Orbit, FileText,
 } from 'lucide-react';
 import { classifyScheme, condoTarget, filedCondoBlocks, openingFacadeSpacing } from '@/lib/condo-rules';
 import { ruleOverlay } from '@/lib/envelope-overlay';
 import { formatStudyHeight } from '@/lib/envelope-rules';
+import { readEvaluationResponse } from '@/lib/evaluation-response';
+import type { EvaluationResponse } from '@/lib/evaluation-response';
 import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
 import { filedSubjectBuildings, withFiledBuildingHeights } from '@/lib/map-display';
 import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
@@ -39,7 +41,7 @@ const filedCondo = classifyScheme(filedCondoBlocks, site.deedArea);
 const filedBlockSpacing = openingFacadeSpacing(filedCondoBlocks[0].roofHeight, filedCondoBlocks[1].roofHeight);
 
 type ScenarioResult = { scenario: Scenario } & (
-  | { data: Evaluation; error?: never }
+  | { data: EvaluationResponse; error?: never }
   | { data?: never; error: { title: string; message: string } }
 );
 
@@ -105,8 +107,9 @@ function hasRoadContinuationReview(concept: Concept | null) {
   return concept?.checks.some(({ id, status }) => id === 'road-continuation' && status === 'review') ?? false;
 }
 
-function ConceptPanel({ option, concept, reason, active, needsSiteReview, onSelect }: {
-  option: typeof conceptOptions[number]; concept: Concept | null; reason?: string; active: boolean; needsSiteReview: boolean; onSelect: () => void;
+function ConceptPanel({ option, concept, reason, active, selectable, needsSiteReview, onSelect }: {
+  option: typeof conceptOptions[number]; concept: Concept | null; reason?: string; active: boolean; selectable: boolean; needsSiteReview: boolean;
+  onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const [filter, setFilter] = useState<'all' | RuleCheck['status']>('all');
   const failures = concept?.checks.filter((check) => check.status === 'fail').length ?? 0;
@@ -117,15 +120,15 @@ function ConceptPanel({ option, concept, reason, active, needsSiteReview, onSele
   return <article className={`concept-card ${active ? 'current-concept' : ''}`} data-concept={option.id}>
     <header className="concept-head">
       <h3>{option.name}</h3>
-      <button type="button" className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active}>
-        {active ? <><Check /> In view</> : <>{concept ? 'Show in view' : 'View limits'} <ArrowUpRight /></>}
+      <button type="button" data-usage={`concept-${option.id}`} className={`button concept-action ${active ? 'chosen' : ''}`} onClick={onSelect} aria-pressed={active} disabled={!selectable}>
+        {active ? <><Check /> In view</> : selectable ? <>{concept ? 'Show in view' : 'View limits'} <ArrowUpRight /></> : 'Unavailable'}
       </button>
     </header>
     {concept ? <div hidden={!active}>
       <p className="concept-description">{concept.description}{proposedCondo && concept.storeys < condoTarget.storeys && ` The eight-storey target did not fit. This layout fits at ${concept.storeys} storeys.`}</p>
       <dl className="concept-metrics">
         <div><dt>Storeys</dt><dd>{concept.storeys}</dd></div>
-        <div><dt>Building height</dt><dd>{proposedCondo ? formatStudyHeight(concept.height) : <>{format.format(concept.height)} <span>m</span></>}</dd></div>
+        <div><dt>Modeled roof deck</dt><dd>{proposedCondo ? formatStudyHeight(concept.height) : <>{format.format(concept.height)} <span>m</span></>}</dd></div>
         <div><dt>Area per floor</dt><dd>{fixed.format(concept.footprintArea)} <span>m²</span></dd></div>
         <div><dt>Gross floor area</dt><dd>{(proposedCondo ? fixed : format).format(concept.floorArea)} <span>m²</span></dd></div>
       </dl>
@@ -146,7 +149,7 @@ function ConceptPanel({ option, concept, reason, active, needsSiteReview, onSele
 
 const sourceCards = [
   { name: 'District frontage letter', description: '22 October 2018. Confirms the 6.00 m public right-of-way at the filed north frontage of deed 3128.', url: sources.road },
-  { name: 'Planning office letter', description: '18 October 2018. Confirms Yo.7-10 for the deed.', url: sources.zoning },
+  { name: 'Planning office letter', description: '18 October 2018. Confirms Yo.7-10 and addresses the filed two-block condo.', url: sources.zoning },
   { name: 'Site plan and deed area', description: 'The filed plan for The Excel Ladprao–Sutthisan gives the 83.87 m frontage. The Land Office records 5,364 m².', url: sources.plan, detail: { name: 'Land Office letter', url: sources.area } },
   { name: 'Bangkok map layers', description: 'BMA 2025 footprints, roads, water and recorded building heights. Façades, roof details, vegetation, parked cars and daylight are illustrative. Buildings without recorded heights appear as outlines. Plan and 3D use the same display extract.', url: sources.basemap, detail: { name: 'Yo.7-10 polygon', url: sources.zoneGeometry } },
   { name: 'Filed condo · Buildings A and B', description: `ONEP monitoring report, chapter 1, pp. 5–8. Both blocks have eight storeys and measure 22.95 m to the roof deck. Block A has ${fixed.format(filedCondo.blocks[0].grossArea)} m² and Block B has ${fixed.format(filedCondo.blocks[1].grossArea)} m². Both classify as large. Together they count ${fixed.format(filedCondo.farArea)} m² toward FAR (${fixed.format(filedCondo.far)} : 1). Facing façades with openings would require ${filedBlockSpacing} m between blocks.`, url: sources.condoMonitoring,
@@ -154,12 +157,12 @@ const sourceCards = [
 ] as const;
 
 const filedCenter: Point = [-3, -30];
-const filedFrame: Point = [205, 130];
-const modelFrame: Point = [126, 92];
+type ViewFrames = { model: Point; plan: Point; compact: Point };
+const filedFrames: ViewFrames = { model: [126, 92], plan: [205, 130], compact: [115, 87] };
 const modelZoomRange: Point = [.35, 4];
 const exploreZoomRange: Point = [.55, 16];
 const handheld = '(max-width: 820px), (max-width: 960px) and (max-height: 540px)';
-const panelSections = [['overview', 'Overview'], ['design-inputs', 'Inputs'], ['envelope', 'Envelope'], ['concepts', 'Concepts'], ['sources', 'Sources']] as const;
+const panelSections = [['overview', 'Overview'], ['envelope', 'Envelope'], ['design-inputs', 'Inputs'], ['concepts', 'Concepts'], ['sources', 'Sources']] as const;
 const bounded = (value: number) => Math.min(maxCoordinate, Math.max(-maxCoordinate, value));
 const snapPoint = ([x, y]: Point): Point => [
   Math.round(bounded(x) * editorCoordinateScale) / editorCoordinateScale,
@@ -170,6 +173,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const viewer = useRef<HTMLElement>(null);
   const scene = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
+  const inputs = useRef<HTMLElement>(null);
+  const inputsOffset = useRef<number | null>(null);
   const mapShell = useRef<HTMLElement>(null);
   const mapTop = useRef<HTMLDivElement>(null);
   const mapBottom = useRef<HTMLDivElement>(null);
@@ -190,8 +195,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const [mapInset, setMapInset] = useState<Point>([0, 0]);
   const [planPadding, setPlanPadding] = useState<Point>([0, 0]);
-  const [active, setActive] = useState<Concept['id']>('courtyard');
-  const [envelopeLayer, setShowEnvelope] = useState<boolean | null>(null);
+  const [compactChoice, setCompactChoice] = useState<Exclude<Concept['id'], 'taller-condo'>>('courtyard');
+  const [prefersCondo, setPrefersCondo] = useState(false);
+  const [showEnvelope, setShowEnvelope] = useState(true);
   const [hour, setHour] = useState(15);
   const [trees, setTrees] = useState(true);
   const [labels, setLabels] = useState(true);
@@ -201,8 +207,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const [vertex, setVertex] = useState(0);
   const [planCenter, setPlanCenter] = useState<Point>(filedCenter);
   const [cameraCenter, setCameraCenter] = useState<Point>(filedCenter);
-  const [customFrame, setCustomFrame] = useState<Point | null>(null);
-  const [compactPlanFrame, setCompactPlanFrame] = useState<Point>([115, 87]);
+  const [frames, setFrames] = useState(filedFrames);
   const [planZoom, setPlanZoom] = useState(1);
   const [cameraZoom, setCameraZoom] = useState(1);
   const [cameraReset, setCameraReset] = useState(0);
@@ -281,13 +286,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(scenario), signal: controller.signal,
         });
-        const data = await response.json().catch(() => null);
+        const payload: unknown = await response.json().catch(() => null);
         if (controller.signal.aborted) return;
-        if (response.ok && Array.isArray(data?.concepts)) {
+        const data = response.ok ? readEvaluationResponse(payload, scenario.storeys) : null;
+        if (data) {
           setResult({ scenario, data });
         } else {
           const invalidOutline = response.status === 422 && !isSimpleParcel(scenario.parcel);
-          const message = typeof data?.error === 'string' ? data.error : 'The scenario could not be evaluated.';
+          const message = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
+            ? payload.error : response.ok && payload !== null ? 'The rule server returned an incomplete result.' : 'The scenario could not be evaluated.';
           setResult({ scenario, error: {
             title: invalidOutline ? 'Outline needs attention' : 'Evaluation unavailable',
             message: `${message} ${invalidOutline ? 'Edit the outline to retry.' : 'Change an input to retry.'}`,
@@ -306,15 +313,23 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const current = scenario === initialScenario ? { scenario, data: initialEvaluation } : result.scenario === scenario ? result : null;
   const assessment = draft ? null : current?.data ?? null;
   const tallerStudy = assessment?.tallerCondo;
-  const evaluation = (active === 'taller-condo' ? tallerStudy : assessment) ?? null;
-  const concept = evaluation?.concepts.find(({ id }) => id === active) ?? evaluation?.concepts[0] ?? null;
-  const fittingCount = (assessment?.concepts.length ?? 0) + (tallerStudy?.concepts.length ?? 0);
+  const apartments = scenario.use === 'apartments';
+  const condoSelectable = apartments && !!tallerStudy && tallerStudy.status !== 'outside-profile';
+  const condoSelected = apartments && prefersCondo && (!assessment || condoSelectable);
+  const evaluation = condoSelected ? tallerStudy ?? null : assessment;
+  const preferredChoice = condoSelected ? 'taller-condo' : compactChoice;
+  const concept = evaluation?.concepts.find(({ id }) => id === preferredChoice) ?? evaluation?.concepts[0] ?? null;
+  const selectedChoice = concept?.id ?? (condoSelected ? 'taller-condo' : null);
+  const condoConcept = condoSelectable ? tallerStudy?.concepts[0] ?? null : null;
+  const condoReason = apartments ? tallerStudy?.message ?? 'This evaluation includes compact studies only.'
+    : 'Taller Condo is available for apartment scenarios.';
+  const fittingCount = (assessment?.concepts.length ?? 0) + Number(!!condoConcept);
   const choices = assessment ? conceptOptions.flatMap((option) => {
-    const item = option.id === 'taller-condo' ? tallerStudy?.concepts[0] : assessment.concepts.find(({ id }) => id === option.id);
-    return item || option.id === 'taller-condo' ? [{ option, concept: item ?? null }] : [];
+    const isCondo = option.id === 'taller-condo';
+    const item = isCondo ? condoConcept : assessment.concepts.find(({ id }) => id === option.id);
+    return item || isCondo ? [{ option, concept: item ?? null, selectable: !isCondo || condoSelectable }] : [];
   }) : [];
   const allowance = concept?.allowance;
-  const showEnvelope = envelopeLayer ?? (view === 'plan' || section === 'envelope' || !concept);
   const minimumOpen = allowance?.minimumOpenArea ?? evaluation?.explanation?.rules['open-space'].example.limit;
   const basis = concept ? ruleBasis : 'example';
   const overlay = useMemo(() => showEnvelope && selectedRule && evaluation ? ruleOverlay(selectedRule, basis, evaluation, concept) : null,
@@ -322,8 +337,10 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const waterOverlapArea = evaluation?.siteReview.waterOverlapArea ?? 0;
   const waterNearby = evaluation?.siteReview.waterNearby ?? false;
   const mapCoverage = evaluation?.siteReview.mapCoverage;
-  const needsParcelReview = waterOverlapArea > 0 || waterNearby || mapCoverage === 'outside' || mapCoverage === 'partial';
-  const needsSiteReview = needsParcelReview || hasRoadContinuationReview(concept);
+  const hasMappedSiteWarning = waterOverlapArea > 0 || mapCoverage === 'outside' || mapCoverage === 'partial';
+  const showSiteReviewWarning = hasMappedSiteWarning || hasRoadContinuationReview(concept);
+  const needsParcelReview = hasMappedSiteWarning || waterNearby;
+  const needsSiteReview = showSiteReviewWarning || waterNearby;
   const filedOutline = isFiledParcel(scenario.parcel);
   const filedRoad = !draft && filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
   const outsideZone = evaluation?.status === 'outside-zone';
@@ -334,6 +351,16 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const failureFeedback = failure && <><strong>{failure.title}.</strong> {failure.message}</>;
   const problem = draftError || failure?.message || evaluation?.message;
   const noFit = evaluation && evaluation.status !== 'ready';
+  const condoNoFitReason = condoSelected && evaluation?.status === 'no-fit' ? evaluation.message : undefined;
+
+  // Overview and Envelope shrink to a loading message during an edit. Keep
+  // the inputs at their last scrolled position through both layout changes.
+  useLayoutEffect(() => {
+    const form = inputs.current;
+    const content = form?.parentElement;
+    if (!form || !content?.clientHeight || inputsOffset.current === null) return;
+    content.scrollTop = form.offsetTop - inputsOffset.current;
+  }, [pending, assessment, failure]);
 
   useEffect(() => {
     function closePopovers(event: Event) {
@@ -360,10 +387,13 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     };
   }, [fullScreen]);
 
-  function showConcept(id: Concept['id']) {
-    setActive(id);
-    viewer.current?.focus({ preventScroll: true });
-    setSheetExpanded(false);
+  function selectConcept(id: Concept['id'], focusViewer: boolean) {
+    if (apartments) setPrefersCondo(id === 'taller-condo');
+    if (id !== 'taller-condo') setCompactChoice(id);
+    if (focusViewer) {
+      viewer.current?.focus({ preventScroll: true });
+      setSheetExpanded(false);
+    }
   }
 
   function change<K extends keyof Scenario>(key: K, value: Scenario[K]) {
@@ -408,8 +438,13 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     const center: Point = onFile ? filedCenter : [(left + right) / 2, (bottom + top) / 2];
     setPlanCenter(center);
     setCameraCenter(center);
-    setCustomFrame(onFile ? null : [Math.max(30, (right - left) * 1.6), Math.max(24, (top - bottom) * 1.6)]);
-    setCompactPlanFrame([Math.max(20, (right - left) * 1.3), Math.max(20, (top - bottom) * 1.3)]);
+    // Keep the street context in the editor while framing the building closely in 3D.
+    const width = right - left, depth = top - bottom;
+    setFrames(onFile ? filedFrames : {
+      model: [Math.max(30, width * 1.6), Math.max(24, depth * 1.6)],
+      plan: [Math.max(150, width * 1.5), Math.max(116, depth * 1.5)],
+      compact: [Math.max(20, width * 1.3), Math.max(20, depth * 1.3)],
+    });
     setPlanZoom(1);
     setCameraZoom(1);
     setCameraReset((reset) => reset + 1);
@@ -451,7 +486,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     setDraftError('');
     setVertex(0);
     setSelectedRule(null);
-    setShowEnvelope(null);
+    setShowEnvelope(true);
     setRuleBasis('example');
     setInputReset((previous) => previous + 1);
     fit(initialScenario.parcel);
@@ -506,19 +541,27 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     } else fit(draft?.length ? draft : scenario.parcel);
   }
 
-  function openSection(id: string, targetId = id) {
+  function openSection(id: string, targetId = id, focus = true) {
+    setPanelHidden(false);
     setSheetExpanded(true);
     setSection(id);
-    if (id === 'envelope') setShowEnvelope(null);
-    if (id === 'overview') {
-      setShowEnvelope(null);
-      setSelectedRule(null);
-    }
+    if (id === 'envelope') setShowEnvelope(true);
+    if (id === 'overview') setSelectedRule(null);
     requestAnimationFrame(() => {
-      const target = document.getElementById(targetId);
+      const target = document.getElementById(targetId) ?? document.getElementById(id);
       target?.scrollIntoView({ block: 'start' });
-      target?.focus({ preventScroll: true });
+      if (focus) target?.focus({ preventScroll: true });
+      // An edit can arrive before the browser dispatches its scroll event.
+      updateSection();
     });
+  }
+
+  function selectConceptCard(event: MouseEvent<HTMLButtonElement>, id: Concept['id'], fit: Concept | null) {
+    const keyboard = event.detail === 0;
+    selectConcept(id, !!fit || !keyboard);
+    if (fit) return;
+    setSelectedRule(null);
+    openSection('envelope', 'setback-height-limits', keyboard);
   }
 
   function jumpToSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
@@ -531,30 +574,31 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     if (!content?.clientHeight) return;
     const y = content.getBoundingClientRect().top + 38;
     const current = panelSections.findLast(([id]) => (document.getElementById(id)?.getBoundingClientRect().top ?? Infinity) <= y);
+    const form = inputs.current;
+    inputsOffset.current = form && (current?.[0] === 'design-inputs' || form.contains(document.activeElement))
+      ? form.offsetTop - content.scrollTop : null;
     setSection(current?.[0] ?? 'overview');
   }
 
-  const alertOnMap = Boolean(draft || pending || problem || noFit || webglError || neighborhood === null ||
-    waterOverlapArea || mapCoverage === 'outside' || mapCoverage === 'partial');
-  const currentName = concept?.name ?? (draft ? 'New outline' : active === 'taller-condo' ? 'Taller Condo' : 'Plot boundary');
-  const status = <div className={`viewer-status ${problem || noFit || needsSiteReview ? 'viewer-warning' : ''}`}>
+  const alertOnMap = Boolean(draft || pending || problem || noFit || webglError || neighborhood === null || showSiteReviewWarning);
+  const currentName = concept?.name ?? (draft ? 'New outline' : condoSelected ? 'Taller Condo' : 'Plot boundary');
+  const status = <div className={`viewer-status ${problem || noFit || showSiteReviewWarning ? 'viewer-warning' : ''}`}>
     <div className="viewer-status-copy" role={failure || draftError ? 'alert' : 'status'}>
-      <strong>{!draft && !pending && (problem || needsSiteReview) && <TriangleAlert />}{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : failure ? failure.title
+      <strong>{!draft && !pending && (problem || showSiteReviewWarning) && <TriangleAlert />}{draft ? `Drawing · ${draft.length} corners` : pending ? 'Updating the model…' : failure ? failure.title
         : outsideZone ? 'Outside the supported zone' : noFit ? 'No fitting model'
-        : needsSiteReview ? 'Site review required' : `${fittingCount} fitting ${fittingCount === 1 ? 'concept' : 'concepts'}`}</strong>
+        : showSiteReviewWarning ? 'Site review required' : `${fittingCount} fitting ${fittingCount === 1 ? 'concept' : 'concepts'}`}</strong>
       {problem && <p>{problem}</p>}
       {webglError && <p role="status">{webglError === 'webgl-context-lost' ? 'The browser lost its 3D graphics context.' : '3D graphics are unavailable in this browser.'} Plan editing is available. Reload to retry 3D and Explore.</p>}
       {neighborhood === null && <p>Wider neighborhood unavailable. Plan and 3D show the smaller site extract.</p>}
       {waterOverlapArea > 0 && <p><b>Mapped water overlap.</b> BMA water covers {format.format(waterOverlapArea)} m² of this plot. Verify the water boundary and legal status.</p>}
-      {waterNearby && waterOverlapArea === 0 && <p className="water-warning">Nearby mapped water. Verify the public-water status, boundary and applicable setback.</p>}
       {mapCoverage === 'outside' && <p><b>Outside loaded BMA map coverage.</b> Verify local conditions separately.</p>}
       {mapCoverage === 'partial' && <p><b>Partial BMA map coverage.</b> Part of the plot extends beyond the extract used for site checks.</p>}
       {draft && !problem && <p>Tap to add corners. The first straight side sets the frontage.</p>}
     </div>
     {draft && <div className="draw-actions">
-      <button type="button" className="icon-button" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
-      <button type="button" className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
-      <button type="button" className="button cancel-draw" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
+      <button type="button" className="icon-button" data-usage="undo-corner" aria-label="Undo last corner" disabled={!draft.length} onClick={() => { setDraft(draft.slice(0, -1)); setDraftError(''); }}><Undo2 /></button>
+      <button type="button" data-usage="finish-outline" className="button finish-draw" disabled={draft.length < 3} onClick={finishDraft}>Finish outline</button>
+      <button type="button" data-usage="cancel-drawing" className="button cancel-draw" onClick={() => { setDraft(null); setDraftError(''); }}>Cancel</button>
     </div>}
   </div>;
 
@@ -575,32 +619,32 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         <span>Bangkok Envelope</span>
       </a>
       <div className="map-toolbar map-glass" role="group" aria-label="Site view">
-        {exploring ? <button type="button" className="return-site" ref={exploreButton} onClick={toggleExplore}><Crosshair /> Back to site</button> : <>
-          <button type="button" disabled={!!webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'} aria-label="3D view"><Box /> 3D view</button>
-          <button type="button" onClick={editPlot} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
-          <button type="button" ref={exploreButton} onClick={toggleExplore} disabled={!!webglError || draft !== null}><Compass /> Explore</button>
+        {exploring ? <button type="button" data-usage="return-to-site" className="return-site" ref={exploreButton} onClick={toggleExplore}><Crosshair /> Back to site</button> : <>
+          <button type="button" disabled={!!webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'} data-usage="view-3d" aria-label="3D view"><Box /> 3D view</button>
+          <button type="button" data-usage="edit-plot" onClick={editPlot} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
+          <button type="button" data-usage="explore" ref={exploreButton} onClick={toggleExplore} disabled={!!webglError || draft !== null}><Compass /> Explore</button>
         </>}
       </div>
       <div className="app-actions">
-        {!exploring && !draft && <button type="button" className="draw-plot map-glass" aria-label="Draw plot" title="Draw plot" onClick={startDraw}><PencilLine /><span>Draw plot</span></button>}
+        {!exploring && !draft && <button type="button" data-usage="draw-plot" className="draw-plot map-glass" aria-label="Draw plot" title="Draw plot" onClick={startDraw}><PencilLine /><span>Draw plot</span></button>}
         {!exploring && <StudyExport capture={capture} canCapture={view === '3d' && !webglError && !!concept}
           scenario={scenario} assessment={assessment} evaluation={evaluation} concept={concept} />}
       </div>
     </header>
-    <section className="viewer"  aria-label="Site model" tabIndex={-1} ref={viewer}>
+    <section className="viewer" aria-label="Site model" tabIndex={-1} ref={viewer}>
       <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`} ref={scene}>
         {view === '3d' ? <Scene3D context={city} hour={hour} trees={trees} labels={labels} compass={compass} scaleBar={scaleBar} capture={capture} arrival={arrival}
           inset={mapInset} neighborhoodReady={neighborhood !== undefined} focusMode={fullScreen}
           sheetExpanded={sheetExpanded && mapInset[1] > 0}
           scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
           showEnvelope={showEnvelope} showContext={showContext} exploring={exploring}
-          center={exploring ? neighborhoodView.center : cameraCenter} frame={exploring ? neighborhoodView.frame : customFrame ?? modelFrame}
+          center={exploring ? neighborhoodView.center : cameraCenter} frame={exploring ? neighborhoodView.frame : frames.model}
           cameraReset={cameraReset} zoomRange={zoomRange} zoom={cameraZoom} onZoom={setCameraZoom} onUnavailable={unavailable} /> :
           <PlanView context={city} zone={context.zone} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay} showEnvelope={showEnvelope} showContext={showContext}
-            needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={planPadding[0] > 0 && !draft ? compactPlanFrame : customFrame ?? filedFrame} draft={draft} onPan={pan}
+            needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={planPadding[0] > 0 && !draft ? frames.compact : frames.plan} draft={draft} onPan={pan}
             onSelectVertex={setVertex} onMoveVertex={moveVertex} onGestureStart={holdPlanBounds} onDrawPoint={drawPoint} />}
       </div>
-      <div className={draft ? 'map-top is-drawing' : 'map-top'} ref={mapTop}>
+      <div className={draft ? 'map-top is-drawing' : pending && !webglError && neighborhood !== null ? 'map-top is-updating' : 'map-top'} ref={mapTop}>
         {!draft && <div className="layer-tools">
           {!exploring && <details className="popover layer-menu">
             <summary className="map-glass" aria-label="Layers"><Layers3 /> <span>Layers</span> <ChevronDown /></summary>
@@ -662,19 +706,20 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       </div>
       <div className="view-actions" role="group" aria-label="Viewer zoom controls">
         <div className="map-glass">
-          <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
-          <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => changeZoom(1 / 1.18)}><Minus /></button>
-          <button type="button" aria-label="Reset view" title="Reset view" onClick={resetView}><Crosshair /></button>
+          <button type="button" data-usage="zoom-in" aria-label="Zoom in" title="Zoom in" onClick={() => changeZoom(1.18)}><Plus /></button>
+          <button type="button" data-usage="zoom-out" aria-label="Zoom out" title="Zoom out" onClick={() => changeZoom(1 / 1.18)}><Minus /></button>
+          <button type="button" data-usage="reset-view" aria-label="Reset view" title="Reset view" onClick={resetView}><Crosshair /></button>
         </div>
         {view === '3d' && !exploring && <button className="map-glass" type="button" title={fullScreen ? 'Exit focus mode' : 'Focus on model'}
           aria-label={fullScreen ? 'Exit focus mode' : 'Focus on model'} aria-pressed={fullScreen} onClick={() => setFullScreen(!fullScreen)}>{fullScreen ? <Minimize /> : <Maximize />}</button>}
       </div>
       {!exploring && view === '3d' && choices.length > 1 && !fullScreen &&
         <div className="concept-dock map-glass" role="group" aria-label="Preview concepts">
-          {choices.map(({ option, concept: choice }) => <button type="button" key={option.id}
-            aria-pressed={(concept?.id ?? active) === option.id} onClick={() => showConcept(option.id)}>
+          {choices.map(({ option, concept: choice, selectable }) => <button type="button" key={option.id}
+            data-usage={`concept-${option.id}`} disabled={!selectable} aria-pressed={selectedChoice === option.id}
+            onClick={(event) => choice ? selectConcept(option.id, event.detail > 0) : selectConceptCard(event, option.id, choice)}>
             {choice ? <ConceptModel concept={choice} /> : <Box />}
-            <span>{option.name}<small>{choice ? <>{choice.storeys} {choice.storeys === 1 ? 'storey' : 'storeys'} · {format.format(choice.floorArea)} m²</> : 'No fit'}</small></span>
+            <span>{option.name}<small>{choice ? <>{choice.storeys} {choice.storeys === 1 ? 'storey' : 'storeys'} · {format.format(choice.floorArea)} m²</> : selectable ? 'View limits' : 'Unavailable'}</small></span>
           </button>)}
         </div>}
       <div className="map-bottom" ref={mapBottom}>
@@ -687,25 +732,26 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       </div>
     </section>
 
-    {!panelOpen && !exploring && !fullScreen && <button type="button" className="reopen-panel map-glass" onClick={() => setPanelHidden(false)}><PanelRightOpen /> Site details</button>}
+    {!panelOpen && !exploring && !fullScreen && <button type="button" data-usage="show-details" className="reopen-panel map-glass" onClick={() => setPanelHidden(false)}><PanelRightOpen /> Site details</button>}
     <aside className={`project-panel ${sheetExpanded ? 'sheet-expanded' : ''}`} ref={panel} hidden={!panelOpen} aria-labelledby="project-name">
       <header className="project-heading">
-        <button type="button" className="sheet-handle" aria-label={sheetExpanded ? 'Collapse project details' : 'Expand project details'}
+        <button type="button" data-usage="toggle-details" className="sheet-handle" aria-label={sheetExpanded ? 'Collapse project details' : 'Expand project details'}
           aria-controls="panel-content" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(!sheetExpanded)}>
           <span aria-hidden="true" />
         </button>
         <div className="project-title-row">
-          <div>
-            <h1 id="project-name">Soi Lat Phrao 62</h1>
-            <div className="location"><MapPin /> Wang Thonglang, Bangkok</div>
-          </div>
-          <button type="button" className="icon-button panel-hide" aria-label="Hide project panel" title="Hide project panel" onClick={() => setPanelHidden(true)}><PanelRightClose /></button>
-          <button type="button" className="icon-button sheet-toggle" aria-label={sheetExpanded ? 'Collapse details' : 'Expand details'}
+          <h1 id="project-name">Soi Lat Phrao 62</h1>
+          <button type="button" data-usage="hide-details" className="icon-button panel-hide" aria-label="Hide project panel" title="Hide project panel" onClick={() => setPanelHidden(true)}><PanelRightClose /></button>
+          <button type="button" data-usage="toggle-details" className="icon-button sheet-toggle" aria-label={sheetExpanded ? 'Collapse details' : 'Expand details'}
             aria-controls="panel-content" aria-expanded={sheetExpanded} onClick={() => setSheetExpanded(!sheetExpanded)}>{sheetExpanded ? <ChevronDown /> : <ChevronUp />}</button>
+        </div>
+        <div className="project-meta">
+          <div className="location"><MapPin /> Wang Thonglang, Bangkok</div>
+          {!alertOnMap && status}
         </div>
       </header>
       <nav className="panel-nav" aria-label="Project sections">
-        {panelSections.map(([id, name]) => <a key={id} href={`#${id}`} aria-current={section === id ? 'location' : undefined} onClick={(event) => jumpToSection(event, id)}>{name}</a>)}
+        {panelSections.map(([id, name]) => <a key={id} href={`#${id}`} data-usage={`panel-${id}`} aria-current={section === id ? 'location' : undefined} onClick={(event) => jumpToSection(event, id)}>{name}</a>)}
       </nav>
 
       <div className="panel-scroll" id="panel-content" tabIndex={0} aria-label="Project details" onScroll={updateSection}>
@@ -713,10 +759,10 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           <div className="overview-block">
             <div className="overview-title">
               <h2>Site details</h2>
-        <div className="project-tags">
-          <span className={`pill ${outsideZone ? 'pill-fail' : zoneApplies ? 'zone-pill' : 'pill-review'}`}>{zoneLabel}</span>
-          <span className="parcel-id">{filedOutline && !draft ? 'Deed 3128' : 'Reference deed 3128'}</span>
-        </div>
+              <div className="project-tags">
+                <span className={`pill ${outsideZone ? 'pill-fail' : zoneApplies ? 'zone-pill' : 'pill-review'}`}>{zoneLabel}</span>
+                <span className="parcel-id">{filedOutline && !draft ? 'Deed 3128' : 'Reference deed 3128'}</span>
+              </div>
             </div>
             <dl className="site-metrics">
               <div><dt><Scan />Plot area</dt><dd>{evaluation ? format.format(evaluation.area) : '—'} <span>m²</span></dd></div>
@@ -731,57 +777,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             <div className="overview-block"><h2 className="scene-label">{currentName}</h2>
               <p>{draft ? 'Complete the plot to compare concepts.' : pending ? 'Evaluating your changes…' : problem ?? 'No concepts available.'}</p>
             </div>}
-          {!alertOnMap && status}
-          {evaluation?.fullAllowance && <button className="scope-link" type="button" onClick={() => openSection('envelope')}>Full regulatory allowance unresolved <ChevronRight /></button>}
         </section>
-          <section id="design-inputs" className="settings panel-section" aria-labelledby="settings-title" tabIndex={-1}>
-            <header className="panel-heading"><div className="panel-title"><SlidersHorizontal /><h2 id="settings-title">Design inputs</h2></div><button className="icon-button" onClick={reset} aria-label="Reset all design inputs" title="Reset inputs"><RotateCcw /></button></header>
-
-            <div className="settings-body">
-              <div className="field"><label htmlFor="building-use">Residential use</label><div className="select-field"><select id="building-use" value={scenario.use} onChange={(event) => changeUse(event.target.value as BuildingUse)}>
-                <option value="apartments">Low-rise apartments</option><option value="house">Detached house</option>
-              </select><ChevronDown /></div></div>
-
-              <div className="field-grid">
-                <div className="field"><label htmlFor="storeys">Storeys</label><div className="select-field"><select id="storeys" value={scenario.storeys} onChange={(event) => change('storeys', Number(event.target.value))}>
-                  {(scenario.use === 'house' ? [1, 2] : [1, 2, 3, 4]).map((value) => <option key={value} value={value}>{value}</option>)}
-                </select><ChevronDown /></div></div>
-                <div className="field"><label htmlFor="floor-height">Floor-to-floor</label><NumberField key={inputReset} id="floor-height" unit="m" value={scenario.floorHeight} min={2.6} max={4.5} step={0.1} onChange={(value) => change('floorHeight', value)} /></div>
-              </div>
-              {scenario.use === 'apartments' && <p className="field-hint">Storeys, floor height and scale control the compact studies. Taller Condo has its own eight-storey target. Plot and road edits apply to all options.</p>}
-
-              <div className="field scale-field"><div className="range-label"><label htmlFor="footprint-scale">Footprint scale</label><output htmlFor="footprint-scale">{Math.round(scenario.scale * 100)}%</output></div>
-                <input type="range" id="footprint-scale" min={0.6} max={1.4} step={0.02} value={scenario.scale} onChange={(event) => change('scale', Number(event.target.value))} />
-              </div>
-
-              <div className="field-row"><div className="field"><label htmlFor="frontage">Frontage edge</label><div className="select-field"><select id="frontage" value={scenario.frontage} onChange={(event) => change('frontage', Number(event.target.value))}>
-                {scenario.parcel.map((_, i) => <option key={i} value={i}>{i === 0 && filedOutline ? 'North · Soi 62' : `Edge ${i + 1} · scenario`}</option>)}
-              </select><ChevronDown /></div></div><div className="field"><label htmlFor="road-width">Road width</label><NumberField key={inputReset} id="road-width" unit="m" value={scenario.roadWidth} min={2} max={40} step={0.25} onChange={(value) => change('roadWidth', value)} />
-                <p className="field-hint">{filedRoad ? 'Confirmed frontage' : `Scenario width · ${scenarioWidth.format(scenario.roadWidth)} m`}</p></div></div>
-
-              <div className="setback-summary"><div><span>Front setback</span><strong>{evaluation?.frontSetback != null ? `${format.format(evaluation.frontSetback)} m` : '—'}</strong></div><div><span>Private edges</span><strong>{evaluation?.privateSetback != null ? `${format.format(evaluation.privateSetback)} m` : '—'}</strong></div></div>
-
-              {view === 'plan' && !draft && <div className="vertex-actions">
-                <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
-                <button className="icon-button" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
-                <button className="icon-button" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
-              </div>}
-            </div>
-
-            <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed north frontage of deed 3128. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
-          </section>
         <div id="envelope" className="panel-section" tabIndex={-1}>
-          {evaluation?.fullAllowance && <section className="allowance-disclosure" aria-label="Full regulatory allowance">
-            <h3>Full regulatory allowance unresolved</h3><p>{evaluation.fullAllowance.explanation}</p>
-            {evaluation.explanation && evaluation.explanation.selectedHeight > 15 && <>
-              <p><strong>Special building permit review</strong></p>
-              <p>A measured height over 15 m meets the height criterion for a special building. Verify the proposed height and include the required calculation documents with the construction permit application if the class applies.</p>
-              <div className="rule-sources">
-                <a className="rule-source" href={sources.classificationLaw} target="_blank" rel="noreferrer">Bangkok ordinance §5(107)(c)<ArrowUpRight /></a>
-                <a className="rule-source" href={sources.buildingPermitLaw} target="_blank" rel="noreferrer">Bangkok ordinance §7<ArrowUpRight /></a>
-              </div>
-            </>}
-          </section>}
           <EnvelopeRulesPanel evaluation={evaluation} concept={concept} selected={selectedRule} basis={basis} pending={pending}
             failureFeedback={failureFeedback} drawing={draft !== null}
             onSelect={selectRule} onBasis={setRuleBasis} />
@@ -802,51 +799,90 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             <p className="allowance-note">The thin outline marks the setback and height area.</p>
           </section>}
           {showEnvelope && evaluation?.status === 'no-fit' && evaluation.explanation && evaluation.frontSetback !== null && evaluation.privateSetback !== null && evaluation.heightLimit !== null &&
-            <section className="allowance-summary" aria-label="Setback and height limits">
-              <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {format.format(evaluation.explanation.selectedHeight)} m</p></div>
+            <section id="setback-height-limits" className="allowance-summary" aria-label="Setback and height limits" tabIndex={-1}
+              aria-describedby={condoNoFitReason ? 'setback-height-limits-reason' : undefined}>
+              <div className="allowance-heading"><h3>Setback and height limits</h3><p>At the selected height of {formatStudyHeight(evaluation.explanation.selectedHeight)}</p></div>
               <dl>
                 <div><dt>Setback and height area</dt><dd>{format.format(evaluation.explanation.geometricArea)} m²</dd></div>
                 <div><dt>Modeled height ceiling</dt><dd>{fixed.format(evaluation.heightLimit)} m</dd></div>
                 <div><dt>Front setback</dt><dd>{format.format(evaluation.frontSetback)} m</dd></div>
                 <div><dt>Private-edge setback</dt><dd>{format.format(evaluation.privateSetback)} m</dd></div>
               </dl>
-              <p className="allowance-note">The geometric outline remains available. No study fits. The full allowance remains unresolved.</p>
+              {condoNoFitReason ? <p className="allowance-note" id="setback-height-limits-reason">
+                {condoNoFitReason} The geometric outline remains available and the full allowance is unresolved.
+              </p> : <p className="allowance-note">No study fits. The geometric outline remains available and the full allowance is unresolved.</p>}
             </section>}
         </div>
 
-      <section id="concepts" className="concept-section panel-section" aria-labelledby="concepts-title" aria-busy={pending} tabIndex={-1}>
-        <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
-        {!fittingCount && <div className="card concept-placeholder">{failureFeedback ?? (draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating concepts…' : 'No fitting concepts to show.')}</div>}
-        {choices.length > 1 && <div className="segmented concept-picker" role="group" aria-label="Choose a concept">
-          {choices.map(({ option, concept: choice }) => <button type="button" key={option.id}
-            aria-pressed={(concept?.id ?? active) === option.id} onClick={() => showConcept(option.id)}>
-            {option.name}{!choice && <span className="concept-unavailable">{tallerStudy?.status === 'no-fit' ? 'No fit' : 'Unavailable'}</span>}
-          </button>)}
-        </div>}
-        {choices.length > 0 && <div className="concept-grid">
-          {choices.map(({ option, concept: choice }) => <ConceptPanel key={option.id} option={option} concept={choice}
-            reason={tallerStudy?.message} active={(concept?.id ?? active) === option.id}
-            needsSiteReview={needsParcelReview || hasRoadContinuationReview(choice)} onSelect={() => showConcept(option.id)} />)}
-        </div>}
-      </section>
+        <section id="design-inputs" ref={inputs} className="settings panel-section" aria-labelledby="settings-title" tabIndex={-1}>
+          <header className="panel-heading"><div className="panel-title"><SlidersHorizontal /><h2 id="settings-title">Design inputs</h2></div><button className="icon-button" data-usage="reset-inputs" onClick={reset} aria-label="Reset all design inputs" title="Reset inputs"><RotateCcw /></button></header>
 
-      <section id="sources" className="sources-section panel-section" aria-labelledby="sources-title" tabIndex={-1}>
-        <div className="section-heading"><div><h2 id="sources-title">Sources and survey status</h2><p>Parcel-specific documents take precedence over general road inventory values.</p></div></div>
-        <div className="source-grid">{sourceCards.map((source) => <div className="card source-card" key={source.name}>
-          <a href={source.url} target="_blank" rel="noreferrer">{source.name}<ArrowUpRight /></a><p>{source.description}</p>
-          {'detail' in source && <a className="source-secondary" href={source.detail.url} target="_blank" rel="noreferrer">{source.detail.name}<ArrowUpRight /></a>}
-        </div>)}</div>
-        <div className="law-links">
-          <a href={sources.planningLaw} target="_blank" rel="noreferrer">2013 Bangkok plan, §14 <ArrowUpRight /></a>
-          <a href={sources.buildingLaw} target="_blank" rel="noreferrer">Bangkok building ordinance <ArrowUpRight /></a>
-          <a href={sources.nationalLaw} target="_blank" rel="noreferrer">Ministerial Regulation 55 <ArrowUpRight /></a>
-          <a href={sources.filing} target="_blank" rel="noreferrer">Full ONEP filing <ArrowUpRight /></a>
-        </div>
-        <div id="study-scope" className="study-scope">
-          <h3>Modeled residential study scope</h3>
-          <p>Courtyard Wing and Garden Bar study compact apartments below 2,000 m², with a 1,000 m² cap at 15 m and higher, and detached houses up to two storeys, 8 m and 300 m². Taller Condo studies one block below 23 m and 10,000 m², with surface parking. Its eight-storey target uses the filed roof-deck height.</p>
-        </div>
-      </section>
+          <div className="settings-body">
+            <div className="field"><label htmlFor="building-use">Residential use</label><div className="select-field"><select id="building-use" value={scenario.use} onChange={(event) => changeUse(event.target.value as BuildingUse)}>
+              <option value="apartments">Low-rise apartments</option><option value="house">Detached house</option>
+            </select><ChevronDown /></div></div>
+
+            <div className="field-grid">
+              <div className="field"><label htmlFor="storeys">Storeys</label><div className="select-field"><select id="storeys" value={scenario.storeys} onChange={(event) => change('storeys', Number(event.target.value))}>
+                {(scenario.use === 'house' ? [1, 2] : [1, 2, 3, 4]).map((value) => <option key={value} value={value}>{value}</option>)}
+              </select><ChevronDown /></div></div>
+              <div className="field"><label htmlFor="floor-height">Floor-to-floor</label><NumberField key={inputReset} id="floor-height" unit="m" value={scenario.floorHeight} min={2.6} max={4.5} step={0.1} onChange={(value) => change('floorHeight', value)} /></div>
+            </div>
+            {scenario.use === 'apartments' && <p className="field-hint">Storeys, floor height and scale control the compact studies. Taller Condo has its own eight-storey target. Plot and road edits apply to all options.</p>}
+
+            <div className="field scale-field"><div className="range-label"><label htmlFor="footprint-scale">Footprint scale</label><output htmlFor="footprint-scale">{Math.round(scenario.scale * 100)}%</output></div>
+              <input type="range" id="footprint-scale" min={0.6} max={1.4} step={0.02} value={scenario.scale} onChange={(event) => change('scale', Number(event.target.value))} />
+            </div>
+
+            <div className="field-row"><div className="field"><label htmlFor="frontage">Frontage edge</label><div className="select-field"><select id="frontage" value={scenario.frontage} onChange={(event) => change('frontage', Number(event.target.value))}>
+              {scenario.parcel.map((_, i) => <option key={i} value={i}>{i === 0 && filedOutline ? 'North · Soi 62' : `Edge ${i + 1} · scenario`}</option>)}
+            </select><ChevronDown /></div></div><div className="field"><label htmlFor="road-width">Road width</label><NumberField key={inputReset} id="road-width" unit="m" value={scenario.roadWidth} min={2} max={40} step={0.25} onChange={(value) => change('roadWidth', value)} />
+              <p className="field-hint">{filedRoad ? 'Confirmed frontage' : `Scenario width · ${scenarioWidth.format(scenario.roadWidth)} m`}</p></div></div>
+
+            <div className="setback-summary"><div><span>Front setback</span><strong>{evaluation?.frontSetback != null ? `${format.format(evaluation.frontSetback)} m` : '—'}</strong></div><div><span>Private edges</span><strong>{evaluation?.privateSetback != null ? `${format.format(evaluation.privateSetback)} m` : '—'}</strong></div></div>
+
+            {view === 'plan' && !draft && <div className="vertex-actions">
+              <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
+              <button className="icon-button" data-usage="insert-corner" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
+              <button className="icon-button" data-usage="remove-corner" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
+            </div>}
+          </div>
+
+          <div className="source-note"><CircleAlert /><div><strong>Survey verification pending</strong><p>The district confirms 6.00 m at the filed north frontage of deed 3128. The plot corners and legal road edges are traced or modeled. Confirm them and the height datum by survey.</p></div></div>
+        </section>
+        <section id="concepts" className="concept-section panel-section" aria-labelledby="concepts-title" aria-busy={pending} tabIndex={-1}>
+          <div className="section-heading"><div><h2 id="concepts-title">Residential concepts</h2><p>Each checklist uses the current plot and design inputs.</p></div></div>
+          {!fittingCount && <div className="card concept-placeholder">{failureFeedback ?? (draft ? 'Finish the outline to evaluate concepts.' : pending ? 'Updating concepts…' : 'No fitting concepts to show.')}</div>}
+          {choices.length > 1 && <div className="segmented concept-picker" role="group" aria-label="Choose a concept">
+            {choices.map(({ option, concept: choice, selectable }) => <button type="button" key={option.id} data-usage={`concept-${option.id}`} disabled={!selectable}
+              aria-pressed={selectedChoice === option.id} onClick={(event) => selectConcept(option.id, event.detail > 0)}>
+              {option.name}{!choice && <span className="concept-unavailable">{selectable && tallerStudy?.status === 'no-fit' ? 'No fit' : 'Unavailable'}</span>}
+            </button>)}
+          </div>}
+          {choices.length > 0 && <div className="concept-grid">
+            {choices.map(({ option, concept: choice, selectable }) => <ConceptPanel key={option.id} option={option} concept={choice} selectable={selectable}
+              reason={option.id === 'taller-condo' ? condoReason : undefined} active={selectedChoice === option.id}
+              needsSiteReview={needsParcelReview || hasRoadContinuationReview(choice)} onSelect={(event) => selectConceptCard(event, option.id, choice)} />)}
+          </div>}
+        </section>
+
+        <section id="sources" className="sources-section panel-section" aria-labelledby="sources-title" tabIndex={-1}>
+          <div className="section-heading"><div><h2 id="sources-title">Sources and survey status</h2><p>Parcel-specific documents take precedence over general road inventory values.</p></div></div>
+          <div className="source-grid">{sourceCards.map((source) => <div className="card source-card" key={source.name}>
+            <a href={source.url} target="_blank" rel="noreferrer">{source.name}<ArrowUpRight /></a><p>{source.description}</p>
+            {'detail' in source && <a className="source-secondary" href={source.detail.url} target="_blank" rel="noreferrer">{source.detail.name}<ArrowUpRight /></a>}
+          </div>)}</div>
+          <div className="law-links">
+            <a href={sources.planningLaw} target="_blank" rel="noreferrer">2013 Bangkok plan, §14 <ArrowUpRight /></a>
+            <a href={sources.buildingLaw} target="_blank" rel="noreferrer">Bangkok building ordinance <ArrowUpRight /></a>
+            <a href={sources.nationalLaw} target="_blank" rel="noreferrer">Ministerial Regulation 55 <ArrowUpRight /></a>
+            <a href={sources.filing} target="_blank" rel="noreferrer">Full ONEP filing <ArrowUpRight /></a>
+          </div>
+          <div id="study-scope" className="study-scope">
+            <h3>Modeled residential study scope</h3>
+            <p>Courtyard Wing and Garden Bar study compact apartments below 2,000 m², with a 1,000 m² cap at 15 m and higher, and detached houses up to two storeys, 8 m and 300 m². Taller Condo studies one block below 23 m and 10,000 m², with surface parking. Its eight-storey target uses the filed roof-deck height.</p>
+          </div>
+        </section>
       </div>
     </aside>
   </main>;

@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { Download, FileJson, ImageDown, Printer } from 'lucide-react';
 import { site } from '@/lib/site';
-import type { Concept, Evaluation, Scenario, StudyEvaluation } from '@/lib/types';
+import type { EvaluationResponse } from '@/lib/evaluation-response';
+import type { Concept, Scenario, StudyEvaluation } from '@/lib/types';
 import { ConceptModel } from './study-overview';
 
 export type Capture = RefObject<(() => string) | null>;
@@ -15,7 +16,7 @@ function download(url: string, name: string) {
 }
 
 export function StudyExport({ capture, scenario, assessment, evaluation, concept, canCapture }: {
-  capture: Capture; scenario: Scenario; assessment: Evaluation | null; evaluation: StudyEvaluation | null;
+  capture: Capture; scenario: Scenario; assessment: EvaluationResponse | null; evaluation: StudyEvaluation | null;
   concept: Concept | null; canCapture: boolean;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);

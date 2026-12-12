@@ -52,7 +52,7 @@ export interface Concept {
   openArea: number;
   plantedArea: number;
   far: number;
-  units: number;
+  units: number | null;
   paving: Region;
   planting: Region;
   parking: Ring[];
