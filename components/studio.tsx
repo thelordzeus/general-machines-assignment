@@ -22,7 +22,7 @@ import { EnvelopeRulesPanel, OpenSpaceBreakdown } from './envelope-rules-panel';
 import { StudyOverview, ConceptModel } from './study-overview';
 import { StudyExport } from './study-export';
 import { PlanView } from './plan-view';
-import type { CameraArrival, SceneUnavailableReason } from './scene-3d';
+import type { CameraArrival, SceneCapture, SceneUnavailableReason } from './scene-3d';
 
 const Scene3D = dynamic(() => import('./scene-3d').then((module) => module.Scene3D), {
   ssr: false,
@@ -181,7 +181,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const compass = useRef<HTMLDivElement>(null);
   const scaleBar = useRef<HTMLSpanElement>(null);
   const exploreButton = useRef<HTMLButtonElement>(null);
-  const capture = useRef<(() => string) | null>(null);
+  const [capture, setCapture] = useState<SceneCapture | null>(null);
   const [section, setSection] = useState('overview');
   const [fullScreen, setFullScreen] = useState(false);
   const arrival = useRef<CameraArrival>({ pending: true });
@@ -627,13 +627,13 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
       </div>
       <div className="app-actions">
         {!exploring && !draft && <button type="button" data-usage="draw-plot" className="draw-plot map-glass" aria-label="Draw plot" title="Draw plot" onClick={startDraw}><PencilLine /><span>Draw plot</span></button>}
-        {!exploring && <StudyExport capture={capture} canCapture={view === '3d' && !webglError && !!concept}
+        {!exploring && <StudyExport capture={capture} view={view}
           scenario={scenario} assessment={assessment} evaluation={evaluation} concept={concept} />}
       </div>
     </header>
     <section className="viewer" aria-label="Site model" tabIndex={-1} ref={viewer}>
       <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`} ref={scene}>
-        {view === '3d' ? <Scene3D context={city} hour={hour} trees={trees} labels={labels} compass={compass} scaleBar={scaleBar} capture={capture} arrival={arrival}
+        {view === '3d' ? <Scene3D context={city} hour={hour} trees={trees} labels={labels} compass={compass} scaleBar={scaleBar} onCaptureChange={setCapture} arrival={arrival}
           inset={mapInset} neighborhoodReady={neighborhood !== undefined} focusMode={fullScreen}
           sheetExpanded={sheetExpanded && mapInset[1] > 0}
           scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}

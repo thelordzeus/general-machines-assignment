@@ -12,7 +12,6 @@ import { gardens, streetscape } from './landscape-3d';
 import { parking, residence } from './residence-3d';
 import { addCity, mapEdges } from './context-3d';
 import { urbanGround, type StreetTree } from './urban-ground';
-import type { Capture } from './study-export';
 
 export interface CameraArrival {
   pending: boolean;
@@ -20,6 +19,7 @@ export interface CameraArrival {
 }
 
 export type SceneUnavailableReason = 'webgl-unavailable' | 'webgl-context-lost';
+export type SceneCapture = { png: () => string | null };
 
 interface Props {
   context: MapContext;
@@ -28,7 +28,7 @@ interface Props {
   labels: boolean;
   compass: RefObject<HTMLDivElement | null>;
   scaleBar: RefObject<HTMLSpanElement | null>;
-  capture: Capture;
+  onCaptureChange: (capture: SceneCapture | null) => void;
   arrival: RefObject<CameraArrival>;
   neighborhoodReady: boolean;
   inset: Point;
@@ -222,7 +222,7 @@ function free(...groups: THREE.Group[]) {
   for (const group of groups) group.clear();
 }
 
-export function Scene3D({ context, hour, trees, labels, compass, scaleBar, capture, arrival, neighborhoodReady, inset, focusMode, sheetExpanded,
+export function Scene3D({ context, hour, trees, labels, compass, scaleBar, onCaptureChange, arrival, neighborhoodReady, inset, focusMode, sheetExpanded,
   scenario, evaluation, concept, overlay, showEnvelope, showContext, exploring, center, frame, cameraReset, zoomRange, zoom, onZoom, onUnavailable }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLDivElement>(null);
@@ -368,17 +368,29 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     built.current = { sun, sky, environment, existingSite, study, streetTrees, landscaping, analysis, grid, controls, camera, resize, repaint, refreshShadows };
     const resizer = new ResizeObserver(resize);
     resizer.observe(element);
-    capture.current = () => {
+    let captureReady = false;
+    function capturePng() {
+      if (!captureReady || renderer.getContext().isContextLost()) return null;
       if (arrival.current.pending) finishArrival();
       // Exclude the area covered by the inspector from a PNG or printed study.
-      const canvas = document.createElement('canvas');
       const [right, bottom] = padding.current;
-      canvas.width = Math.round((width - right) * renderer.getPixelRatio());
-      canvas.height = Math.round((height - bottom) * renderer.getPixelRatio());
-      renderer.render(scene, camera);
-      canvas.getContext('2d')!.drawImage(renderer.domElement, 0, 0);
-      return canvas.toDataURL('image/png');
-    };
+      if (width <= right || height <= bottom) return null;
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round((width - right) * renderer.getPixelRatio());
+        canvas.height = Math.round((height - bottom) * renderer.getPixelRatio());
+        const context = canvas.getContext('2d');
+        if (!context) return null;
+        fitShadows();
+        renderer.render(scene, camera);
+        context.drawImage(renderer.domElement, 0, 0);
+        const url = canvas.toDataURL('image/png');
+        return url.startsWith('data:image/png') ? url : null;
+      } catch {
+        // Canvas readback can fail even after WebGL initialized successfully.
+        return null;
+      }
+    }
 
     function orbit(event: KeyboardEvent) {
       const step = Math.PI / 15;
@@ -395,7 +407,13 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
       repaint();
     }
 
-    const lost = (event: Event) => { event.preventDefault(); setUnavailable(true); onUnavailable('webgl-context-lost'); };
+    const lost = (event: Event) => {
+      event.preventDefault();
+      captureReady = false;
+      onCaptureChange(null);
+      setUnavailable(true);
+      onUnavailable('webgl-context-lost');
+    };
     const changed = () => {
       if (camera.zoom !== reportedZoom.current) {
         reportedZoom.current = camera.zoom;
@@ -500,6 +518,10 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
       if (dirty) {
         fitShadows();
         renderer.render(scene, camera);
+        if (!captureReady && !renderer.getContext().isContextLost()) {
+          captureReady = true;
+          onCaptureChange({ png: capturePng });
+        }
         // Shader compilation and uploading the first frame can take a while.
         if (flight && flight.started === undefined) flight.started = performance.now();
         projectLabels();
@@ -510,7 +532,8 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     return () => {
       if (arrival.current.finish === finishArrival) delete arrival.current.finish;
       built.current = null;
-      capture.current = null;
+      captureReady = false;
+      onCaptureChange(null);
       resizer.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', lost);
       renderer.domElement.removeEventListener('keydown', orbit);
@@ -527,7 +550,7 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [arrival, onUnavailable, onZoom, compass, scaleBar, capture]);
+  }, [arrival, onUnavailable, onZoom, compass, scaleBar, onCaptureChange]);
 
   useEffect(() => {
     arrivalMap.current = { ready: neighborhoodReady, coverage: context.coverage };

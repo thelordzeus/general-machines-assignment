@@ -1,12 +1,10 @@
-import { useEffect, useRef } from 'react';
-import type { RefObject } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, FileJson, ImageDown, Printer } from 'lucide-react';
 import { site } from '@/lib/site';
 import type { EvaluationResponse } from '@/lib/evaluation-response';
 import type { Concept, Scenario, StudyEvaluation } from '@/lib/types';
+import type { SceneCapture } from './scene-3d';
 import { ConceptModel } from './study-overview';
-
-export type Capture = RefObject<(() => string) | null>;
 
 function download(url: string, name: string) {
   const link = document.createElement('a');
@@ -15,20 +13,25 @@ function download(url: string, name: string) {
   link.click();
 }
 
-export function StudyExport({ capture, scenario, assessment, evaluation, concept, canCapture }: {
-  capture: Capture; scenario: Scenario; assessment: EvaluationResponse | null; evaluation: StudyEvaluation | null;
-  concept: Concept | null; canCapture: boolean;
+export function StudyExport({ capture, scenario, assessment, evaluation, concept, view }: {
+  capture: SceneCapture | null; scenario: Scenario; assessment: EvaluationResponse | null; evaluation: StudyEvaluation | null;
+  concept: Concept | null; view: '3d' | 'plan';
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const image = useRef<HTMLImageElement>(null);
+  const [imageError, setImageError] = useState(false);
+  const model = view === '3d' && concept ? capture : null;
   useEffect(() => {
     function preview() {
-      const url = capture.current?.();
-      if (url && image.current) image.current.src = url;
+      const img = image.current;
+      if (!img) return;
+      const url = model?.png();
+      if (url) img.src = url;
+      else img.removeAttribute('src');
     }
     window.addEventListener('beforeprint', preview);
     return () => window.removeEventListener('beforeprint', preview);
-  }, [capture]);
+  }, [model]);
 
   const filename = 'soi-62-' + (concept?.id ?? 'plot');
   function close() { if (menu.current) menu.current.open = false; }
@@ -40,26 +43,35 @@ export function StudyExport({ capture, scenario, assessment, evaluation, concept
     close();
   }
   function png() {
-    const url = capture.current?.();
-    if (url) download(url, filename + '.png');
+    const url = model?.png();
+    if (!url) {
+      setImageError(true);
+      return;
+    }
+    download(url, filename + '.png');
     close();
   }
   return <>
-    <details ref={menu} className="export-menu popover">
+    <details ref={menu} className="export-menu popover" onToggle={event => {
+      if (!event.currentTarget.open) setImageError(false);
+    }}>
       <summary aria-label="Export study" title="Export study"><Download /><span>Export study</span></summary>
       <div className="popover-content">
         <button type="button" onClick={() => { close(); window.print(); }} disabled={!concept}><Printer />Print or save PDF</button>
-        <button type="button" onClick={png} disabled={!canCapture}><ImageDown />3D image <small>PNG</small></button>
+        <button type="button" onClick={png} disabled={!model}><ImageDown />3D image <small>PNG</small></button>
         <button type="button" onClick={data} disabled={!assessment}><FileJson />Study data <small>JSON</small></button>
-        {!concept && <p>Choose a fitting concept to print a report.</p>}
-        {!canCapture && <p>Open the 3D site view to save an image.</p>}
+        {!concept ? <p>Choose a fitting concept to print or save an image.</p>
+          : view === 'plan' ? <p>Open the 3D site view to save an image.</p>
+          : !model ? <p role="status">The 3D model is loading. You can print a sketch now or wait for the 3D image.</p>
+          : imageError && <p role="alert">Couldn’t capture the 3D image. Please try again.</p>}
       </div>
     </details>
     {concept && evaluation && <article className="print-report">
       <div>Bangkok Envelope &nbsp; / &nbsp; Soi Lat Phrao 62 &nbsp; / &nbsp; {evaluation.mode === 'filed' ? 'Deed 3128' : 'Scenario based on deed 3128'}</div>
       <h1>{concept.name}</h1>
       <p>{concept.description}</p>
-      {canCapture ? <img alt="Illustrative model" ref={image} /> : <ConceptModel concept={concept} />}
+      {model && <img alt="Illustrative model" ref={image} onError={event => event.currentTarget.removeAttribute('src')} />}
+      <ConceptModel concept={concept} />
       <p>Illustrative design · Building details, planting, cars and lighting are indicative. Parcel corners and road alignments require a survey.</p>
       <table><tbody>
         <tr><th>Zone</th><td>{site.zone}</td><th>Site area</th><td>{evaluation.area.toLocaleString('en')} m²</td></tr>

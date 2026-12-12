@@ -28,7 +28,7 @@ export function StudyOverview({ concept, plotArea, onChecks, onEnvelope }: {
     { label: 'Planted area', area: concept.plantedArea, color: '#9aba75' },
     { label: 'Paving & parking', area: pavingArea, color: '#d3d1c8' },
   ];
-  if (unpavedWater > 0.01) surfaces.push({ label: 'Mapped water', area: unpavedWater, color: '#93c4d3' });
+  if (unpavedWater > 0.01) surfaces.push({ label: 'Unpaved mapped water', area: unpavedWater, color: '#93c4d3' });
   const number = (value: number) => area.format(value);
   return <>
     <div className="overview-block concept-overview">

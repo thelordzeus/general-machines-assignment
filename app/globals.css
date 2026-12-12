@@ -694,6 +694,7 @@ svg { flex-shrink: 0; }
   .print-report { display: block !important; font-size: 10pt; }
   .print-report h1 { font-size: 27pt; letter-spacing: -.04em; }
   .print-report img, .print-report .model-sketch { display: block; margin: 5mm auto; max-height: 100mm; max-width: 100%; }
+  .print-report img:not([src]), .print-report img[src] + .model-sketch { display: none; }
   .print-report h2 { margin: 4mm 0 1mm; }
   .print-report table { border-collapse: collapse; text-align: left; width: 100%; font-size: 9pt; margin: 4mm 0; }
   .print-report td, .print-report th { padding: 1.5mm 3mm 1.5mm 0; border-bottom: 1px solid #d0d8d3; }

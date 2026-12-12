@@ -19,7 +19,7 @@ Select **Draw plot** to start an outline or **Edit plot** to move corners. In 3D
 
 **Layers** controls the envelope, neighborhood, vegetation and labels. **Sunlight** changes the direction and warmth of the light. Surrounding buildings use mapped footprints and recorded heights, with the two filed heights applied in Explore. Footprints with unknown heights remain outlines. Roof shapes and equipment, façades, landscaping, vehicles and lighting are illustrative. The daylight presets do not simulate a particular date or certify solar access. The evaluation uses the original site evidence and calculated geometry.
 
-**Export study** prints the selected design and its checks, saves a PNG of the current 3D view, or downloads the scenario and evaluation as JSON. These exports run locally in the browser.
+**Export study** prints the selected design and its checks, saves a PNG of the current 3D view, or downloads the scenario and evaluation as JSON. PNG becomes available after the first 3D frame renders. The printed report uses a sketch of the selected concept in the plan editor, while 3D loads, or if the browser cannot capture the model. These exports run locally in the browser.
 
 ## Evaluation API
 
