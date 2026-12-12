@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { bounds, pointToSegment } from '@/lib/geometry';
-import type { MapContext, Point, Region, Ring } from '@/lib/types';
-import { containsPoint, ModelParts, randomStream } from './model-materials';
+import type { Point, Region, Ring } from '@/lib/types';
+import type { StreetTree } from './urban-ground';
+import { containsPoint, ModelParts, type PartLibrary, randomStream } from './model-materials';
 
 const greens = ['#6d924e', '#869f54', '#4f773e', '#71934e', '#476f36', '#9ca95e'];
-const cityGreens = ['#adb695', '#a7ad91', '#a1af98', '#c2c7ae', '#aeb39d'];
+const cityGreens = ['#799557', '#94ab66', '#a1ab70', '#63824c', '#7e995e', '#688758'];
 
 type Random = () => number;
 
@@ -15,16 +16,17 @@ function tree(parts: ModelParts, [x, y]: Point, r: number, random: Random, muted
   const ground = muted ? .012 : .097;
   parts.shadow(x, y, r * 3.15, r * 3.15, 0, ground);
   parts.add('trunk', muted ? '#847660' : '#66533c', x, y, h / 2, r * .125, r * .13, h);
-  parts.add('crown', tint.clone().multiplyScalar(.62), x, y, h - r * .06, r * 1.55, r * 1.55, r * 1.5, random());
-  const clusters = muted ? 10 : 18;
+  const kind = muted ? 'canopy' : 'crown';
+  parts.add(kind, tint.clone().multiplyScalar(.62), x, y, h - r * .06, r * 1.55, r * 1.55, r * 1.5, random());
+  const clusters = muted ? 5 : 18;
   for (let i = 0; i < clusters; i++) {
     const t = i * 2.4, extent = Math.sqrt((i + .2) / clusters);
     const cx = x + Math.cos(t) * extent * r * .91;
     const cy = y + Math.sin(t) * extent * r * .91;
     const z = h + (.59 - extent * extent * .87 + random() * .46) * r;
-    const d = (.56 + .54 * random()) * r * (muted ? 1.16 : .93);
+    const d = (.56 + .54 * random()) * r * (muted ? 1.38 : .93);
     const color = tint.clone().multiplyScalar(1.36 - extent * .68 + random() * .32);
-    parts.add('crown', color, cx, cy, z, d, d * .88, d * (.78 + random() * .36), t);
+    parts.add(kind, color, cx, cy, z, d, d * .88, d * (.78 + random() * .36), t);
     if (i % 3 === 0) {
       const rise = z - h * .56;
       const branchLength = Math.hypot(cx - x, cy - y, rise);
@@ -117,27 +119,14 @@ export function gardens(group: THREE.Group, planting: Region, footprint: Ring) {
   parts.finish(group);
 }
 
-// The streetscape is illustrative. Exclude mapped roads, water, footprints
-// and the proposed parcel before placing any off-site vegetation.
-export function streetscape(group: THREE.Group, context: MapContext, parcel: Ring) {
-  const parts = new ModelParts();
-  const random = randomStream(6108);
-  const reach = 145;
-  const shapes = [...context.roadAreas, ...context.water, ...context.buildings.flatMap(b => b.shape)]
-    .map(polygon => ({ polygon, ...bounds(polygon[0]) }))
-    .filter(b => b.left < reach && b.right > -reach && b.bottom < reach && b.top > -reach - 30);
-  const trees: Point[] = [];
-  function allowed(p: Point) {
-    return !containsPoint(p, parcel) && !shapes.some(b => p[0] >= b.left && p[0] <= b.right &&
-      p[1] >= b.bottom && p[1] <= b.top && within(p, b.polygon));
+export function streetscape(group: THREE.Group, trees: StreetTree[], parcel: Ring) {
+  const tiles = new Map<string, ModelParts>();
+  for (const { p, radius, seed } of trees) {
+    if (containsPoint(p, parcel) || clearance(p, [parcel]) < radius) continue;
+    const key = Math.floor(p[0] / 112) + ',' + Math.floor(p[1] / 112);
+    if (!tiles.has(key)) tiles.set(key, new ModelParts());
+    tree(tiles.get(key)!, p, radius, randomStream(seed), true);
   }
-  for (let i = 0; i < 2200; i++) {
-    const p: Point = [(random() - .5) * 2 * reach, (random() - .5) * 2 * reach - 30];
-    const radius = random() * 2.48 + 1.66;
-    if (!allowed(p) || trees.some(([x, y]) => Math.hypot(x - p[0], y - p[1]) < radius + 3)) continue;
-    if (clearance(p, [parcel]) < radius) continue;
-    trees.push(p);
-    tree(parts, p, radius, random, true);
-  }
-  parts.finish(group);
+  const library: PartLibrary = new Map();
+  for (const parts of tiles.values()) parts.finish(group, library);
 }

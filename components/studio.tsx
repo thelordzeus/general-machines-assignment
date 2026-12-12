@@ -156,6 +156,8 @@ const sourceCards = [
 const filedCenter: Point = [-3, -30];
 const filedFrame: Point = [205, 130];
 const modelFrame: Point = [126, 92];
+const modelZoomRange: Point = [.35, 4];
+const exploreZoomRange: Point = [.55, 16];
 const handheld = '(max-width: 820px), (max-width: 960px) and (max-height: 540px)';
 const panelSections = [['overview', 'Overview'], ['design-inputs', 'Inputs'], ['envelope', 'Envelope'], ['concepts', 'Concepts'], ['sources', 'Sources']] as const;
 const bounded = (value: number) => Math.min(maxCoordinate, Math.max(-maxCoordinate, value));
@@ -215,6 +217,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     arrival.current.finish?.();
   }
   const panelOpen = !panelHidden && !exploring && !fullScreen;
+  const zoomRange = exploring ? exploreZoomRange : modelZoomRange;
   const mapContext = neighborhood ?? context;
   const city = useMemo(() => withFiledBuildingHeights(mapContext), [mapContext]);
   const neighborhoodView = useMemo(() => {
@@ -414,7 +417,8 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
   function changeZoom(factor: number) {
     const previous = view === 'plan' ? planZoom : cameraZoom;
-    const zoom = Math.min(view === 'plan' ? 2.75 : 4, Math.max(0.5, previous * factor));
+    const [min, max] = view === 'plan' ? [.5, 2.75] : zoomRange;
+    const zoom = Math.min(max, Math.max(min, previous * factor));
     if (view === '3d') { setCameraZoom(zoom); return; }
     if (!draft && zoom > previous) {
       const [x, y] = scenario.parcel[vertex];
@@ -562,15 +566,15 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   return <main className={`map-workspace ${view === 'plan' ? 'plan-mode' : 'model-mode'}${fullScreen ? ' full-screen' : ''}${exploring ? ' exploring' : ''}${planPadding[0] > 0 ? ' handheld-plan' : ''}${planPadding[0] > 0 && sheetExpanded && mapInset[1] > 0 ? ' compact-plan' : ''}`} ref={mapShell} style={layoutStyle}
     onPointerDownCapture={stopArrival} onWheelCapture={stopArrival} onKeyDownCapture={stopArrival}>
     <header className="app-bar">
-      <a className="map-brand" href="/" aria-label="Bangkok Envelope home">
+      <a className="map-brand map-glass" href="/" aria-label="Bangkok Envelope home">
         <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
           <path fill="#173e34" d="m2 10 16-8 16 8-16 8zM2 15l16 8 16-8v6l-16 8L2 21z" />
           <path fill="#5f947a" d="m2 24 16 8 16-8v3l-16 8-16-8z" />
           <path fill="#7aab89" d="m18 23 16-8v6l-16 8z" />
         </svg>
-        Bangkok Envelope
+        <span>Bangkok Envelope</span>
       </a>
-      <div className="map-toolbar" role="group" aria-label="Site view">
+      <div className="map-toolbar map-glass" role="group" aria-label="Site view">
         {exploring ? <button type="button" className="return-site" ref={exploreButton} onClick={toggleExplore}><Crosshair /> Back to site</button> : <>
           <button type="button" disabled={!!webglError || draft !== null} onClick={() => setView('3d')} aria-pressed={view === '3d'} aria-label="3D view"><Box /> 3D view</button>
           <button type="button" onClick={editPlot} aria-pressed={view === 'plan'}><Map /> Edit plot</button>
@@ -578,7 +582,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
         </>}
       </div>
       <div className="app-actions">
-        {!exploring && !draft && <button type="button" className="draw-plot" onClick={startDraw}><PencilLine /> Draw plot</button>}
+        {!exploring && !draft && <button type="button" className="draw-plot map-glass" aria-label="Draw plot" title="Draw plot" onClick={startDraw}><PencilLine /><span>Draw plot</span></button>}
         {!exploring && <StudyExport capture={capture} canCapture={view === '3d' && !webglError && !!concept}
           scenario={scenario} assessment={assessment} evaluation={evaluation} concept={concept} />}
       </div>
@@ -586,10 +590,12 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
     <section className="viewer"  aria-label="Site model" tabIndex={-1} ref={viewer}>
       <div className={`scene ${view === 'plan' ? 'plan-scene' : ''}`} ref={scene}>
         {view === '3d' ? <Scene3D context={city} hour={hour} trees={trees} labels={labels} compass={compass} scaleBar={scaleBar} capture={capture} arrival={arrival}
+          inset={mapInset} neighborhoodReady={neighborhood !== undefined} focusMode={fullScreen}
+          sheetExpanded={sheetExpanded && mapInset[1] > 0}
           scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay}
           showEnvelope={showEnvelope} showContext={showContext} exploring={exploring}
           center={exploring ? neighborhoodView.center : cameraCenter} frame={exploring ? neighborhoodView.frame : customFrame ?? modelFrame}
-          cameraReset={cameraReset} zoom={cameraZoom} onZoom={setCameraZoom} onUnavailable={unavailable} /> :
+          cameraReset={cameraReset} zoomRange={zoomRange} zoom={cameraZoom} onZoom={setCameraZoom} onUnavailable={unavailable} /> :
           <PlanView context={city} zone={context.zone} scenario={scenario} evaluation={evaluation} concept={concept} overlay={overlay} showEnvelope={showEnvelope} showContext={showContext}
             needsSiteReview={needsSiteReview} selectedVertex={vertex} zoom={planZoom} center={planCenter} frame={planPadding[0] > 0 && !draft ? compactPlanFrame : customFrame ?? filedFrame} draft={draft} onPan={pan}
             onSelectVertex={setVertex} onMoveVertex={moveVertex} onGestureStart={holdPlanBounds} onDrawPoint={drawPoint} />}
@@ -630,17 +636,22 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
           </details>}
           {overlay && <button type="button" className="map-glass active-overlay" onClick={() => selectRule(null)}><i className="key" style={{ background: overlay.color }} />{overlay.label} <X /></button>}
         </div>}
-        {exploring ? <div className="explore-caption map-glass" aria-live="polite">
-          <strong>Explore Wang Thonglang</strong>
-          <span>{format.format(city.buildings.length)} mapped buildings · BMA 2025</span>
-          <span>Solid buildings use recorded heights. Outlines indicate missing heights.</span>
-          <span>Buildings A and B · {filedSubjectBuildings.storeys} storeys · {fixed.format(filedSubjectBuildings.height)} m to the roof deck.{' '}
-            <a href={filedSubjectBuildings.source} target="_blank" rel="noreferrer">ONEP filing</a></span>
-          {neighborhood === undefined && <span>Loading the wider neighborhood. Showing the smaller site extract.</span>}
-          {neighborhood === null && <span>Wider neighborhood unavailable. Showing the smaller site extract and its reduced coverage.</span>}
-        </div> : alertOnMap && status}
+        {!exploring && alertOnMap && status}
       </div>
 
+      {exploring && <details className="explore-caption map-glass">
+        <summary>
+          <span><strong>Wang Thonglang</strong>
+            <span aria-live="polite">{format.format(city.buildings.length)} mapped buildings · BMA 2025</span>
+            {neighborhood === undefined && <span>Loading the wider neighborhood…</span>}
+            {neighborhood === null && <span>Wider neighborhood unavailable. Showing the smaller site extract.</span>}
+          </span>
+          <ChevronUp />
+        </summary>
+        <p>Solid buildings use recorded heights. Outlines indicate missing heights. Architectural details and planting are illustrative.</p>
+        <p>Buildings A and B · {filedSubjectBuildings.storeys} storeys · {fixed.format(filedSubjectBuildings.height)} m to the roof deck.{' '}
+          <a href={filedSubjectBuildings.source} target="_blank" rel="noreferrer">ONEP filing</a></p>
+      </details>}
       <div className="compass map-glass" aria-label="North indicator">
         <div ref={compass} style={view === 'plan' ? { transform: 'rotate(3.55deg)' } : undefined}>
           <b>N</b><svg viewBox="0 0 28 36" aria-hidden="true">

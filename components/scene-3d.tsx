@@ -10,7 +10,8 @@ import type { Concept, ElevatedPoint, MapContext, Point, Polygon, Region, Ring, 
 import { containsPoint, ModelParts, groundTexture } from './model-materials';
 import { gardens, streetscape } from './landscape-3d';
 import { parking, residence } from './residence-3d';
-import { cityBuildings, mapEdges } from './context-3d';
+import { addCity, mapEdges } from './context-3d';
+import { urbanGround, type StreetTree } from './urban-ground';
 import type { Capture } from './study-export';
 
 export interface CameraArrival {
@@ -29,6 +30,10 @@ interface Props {
   scaleBar: RefObject<HTMLSpanElement | null>;
   capture: Capture;
   arrival: RefObject<CameraArrival>;
+  neighborhoodReady: boolean;
+  inset: Point;
+  focusMode: boolean;
+  sheetExpanded: boolean;
   scenario: Scenario;
   evaluation: StudyEvaluation | null;
   concept: Concept | null;
@@ -36,10 +41,10 @@ interface Props {
   showEnvelope: boolean;
   showContext: boolean;
   exploring: boolean;
-
   center: Point;
   frame: Point;
   cameraReset: number;
+  zoomRange: Point;
   zoom: number;
   onZoom: (zoom: number) => void;
   onUnavailable: (reason: SceneUnavailableReason) => void;
@@ -48,6 +53,9 @@ interface Props {
 const cameraOffset = new THREE.Vector3(160, 155, 180).setLength(920);
 const cityOffset = new THREE.Vector3(36, 228, 168).setLength(920);
 const filedRoof = new THREE.Vector3(-3, 22.95, 30);
+const defaultOrbit = new THREE.Spherical().setFromVector3(cameraOffset);
+const approachDuration = 2900;
+const approachTurn = THREE.MathUtils.degToRad(71);
 
 function cleanRing(ring: Ring) {
   const first = ring[0];
@@ -193,26 +201,34 @@ function drawRule(group: THREE.Group, overlay: RuleOverlay) {
   }
 }
 
-function free(group: THREE.Group) {
-  group.traverse((item) => {
+function free(...groups: THREE.Group[]) {
+  const materials = new Set<THREE.Material>();
+  const geometries = new Set<THREE.BufferGeometry>();
+  for (const group of groups) group.traverse((item) => {
     const renderable = item as THREE.Mesh;
-    renderable.geometry?.dispose();
+    if (renderable.geometry) geometries.add(renderable.geometry);
     if (renderable instanceof THREE.InstancedMesh) renderable.dispose();
     if (renderable.material) {
       for (const material of Array.isArray(renderable.material) ? renderable.material : [renderable.material]) {
-        if ('map' in material && material.map instanceof THREE.Texture) material.map.dispose();
-        material.dispose();
+        materials.add(material);
       }
     }
   });
-  group.clear();
+  for (const geometry of geometries) geometry.dispose();
+  for (const material of materials) {
+    if ('map' in material && material.map instanceof THREE.Texture) material.map.dispose();
+    material.dispose();
+  }
+  for (const group of groups) group.clear();
 }
 
-export function Scene3D({ context, hour, trees, labels, compass, scaleBar, capture, arrival, scenario, evaluation, concept, overlay, showEnvelope, showContext, exploring, center, frame, cameraReset, zoom, onZoom, onUnavailable }: Props) {
+export function Scene3D({ context, hour, trees, labels, compass, scaleBar, capture, arrival, neighborhoodReady, inset, focusMode, sheetExpanded,
+  scenario, evaluation, concept, overlay, showEnvelope, showContext, exploring, center, frame, cameraReset, zoomRange, zoom, onZoom, onUnavailable }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLDivElement>(null);
   const street = useRef<HTMLDivElement>(null);
   const anchor = useRef<THREE.Vector3 | null>(null);
+  const treeSites = useRef<StreetTree[]>([]);
   const built = useRef<{
     sun: THREE.DirectionalLight;
     sky: THREE.HemisphereLight;
@@ -230,6 +246,8 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     repaint: () => void;
   }>(null);
   const viewport = useRef(frame);
+  const padding = useRef(inset);
+  const arrivalMap = useRef({ ready: neighborhoodReady, coverage: context.coverage });
   const reportedZoom = useRef(zoom);
   const [unavailable, setUnavailable] = useState(false);
 
@@ -248,7 +266,7 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#eeeae2');
-    scene.fog = new THREE.Fog('#eeeae2', 1060, 1590);
+    scene.fog = new THREE.Fog('#f4f1e8', 938, 1450);
     const sky = new THREE.HemisphereLight('#f3f8ff', '#ddd6c8', 1.82);
     const sun = new THREE.DirectionalLight('#fff4df', 2.3);
     sun.castShadow = true;
@@ -293,8 +311,6 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     controls.enableZoom = true;
     controls.dampingFactor = 0.12;
     controls.maxPolarAngle = Math.PI / 2.15;
-    controls.minZoom = 0.5;
-    controls.maxZoom = 4;
     controls.update();
 
     let dirty = true;
@@ -305,33 +321,63 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     };
     let width = 1;
     let height = 1;
-    let approach = 1;
+    let topSpace = 0;
+    let bottomSpace = 0;
+    let flight: { started?: number; target: THREE.Vector3; extent: number } | null = null;
+    let remaining = 0;
     const project = () => {
       const [span, depth] = viewport.current;
-      const bottom = element.dataset.dock === 'true' ? Math.min(64, height * .09) : 0;
-      const portrait = height > width * 1.1 && element.dataset.dock === 'true';
-      const worldPerPixel = Math.max((portrait ? span * .83 : span) / Math.max(120, width), depth / Math.max(160, height - bottom)) * approach;
+      const [right, bottom] = padding.current;
+      const visibleWidth = Math.max(120, width - right);
+      const visibleHeight = Math.max(160, height - bottom - topSpace - bottomSpace);
+      const portrait = visibleHeight > visibleWidth * 1.1 && element.dataset.site === 'true';
+      let worldPerPixel = Math.max((portrait ? span * .93 : span) / visibleWidth, depth / visibleHeight);
+      // Fit a tall phone to the north-south extent of the actual map.
+      if (element.dataset.site === 'false') worldPerPixel = Math.min(worldPerPixel, depth * 1.22 / height, span * 1.21 / width);
+      if (flight) {
+        // Interpolate in log space so each part of the approach has a similar zoom speed.
+        const start = flight.extent / Math.max(width, height);
+        worldPerPixel *= (start / worldPerPixel) ** remaining;
+      }
       const scale = height * worldPerPixel / 2;
       camera.left = -scale * (width / height);
       camera.right = -camera.left;
       camera.top = scale;
       camera.bottom = -scale;
       const lift = element.dataset.tower === 'true' ? 5 / worldPerPixel : 0;
-      camera.setViewOffset(width, height, 0, bottom / 2 - lift, width, height);
+      // Shift the point of interest into the clear area while rendering under every surface.
+      const x = right / 2;
+      const y = (bottom + bottomSpace - topSpace) / 2 - lift;
+      camera.setViewOffset(width, height, x * (1 - remaining), y * (1 - remaining), width, height);
       repaint();
     };
     const resize = () => {
       width = Math.max(1, element.clientWidth);
       height = Math.max(1, element.clientHeight);
-      renderer.setSize(width, height, false);
+      const visibleHeight = height - padding.current[1];
+      const dock = element.dataset.dock === 'true';
+      const expanded = element.dataset.expanded === 'true';
+      topSpace = dock ? Math.min(width <= 720 ? 126 : 68, visibleHeight * .4) : 0;
+      bottomSpace = dock ? Math.min(expanded ? 12 : 117, visibleHeight * .21) : 0;
+      const ratio = renderer.getPixelRatio();
+      if (renderer.domElement.width !== Math.floor(width * ratio) || renderer.domElement.height !== Math.floor(height * ratio)) {
+        renderer.setSize(width, height, false);
+      }
       project();
     };
     built.current = { sun, sky, environment, existingSite, study, streetTrees, landscaping, analysis, grid, controls, camera, resize, repaint, refreshShadows };
     const resizer = new ResizeObserver(resize);
     resizer.observe(element);
     capture.current = () => {
+      if (arrival.current.pending) finishArrival();
+      // Exclude the area covered by the inspector from a PNG or printed study.
+      const canvas = document.createElement('canvas');
+      const [right, bottom] = padding.current;
+      canvas.width = Math.round((width - right) * renderer.getPixelRatio());
+      canvas.height = Math.round((height - bottom) * renderer.getPixelRatio());
       renderer.render(scene, camera);
-      return renderer.domElement.toDataURL('image/png');
+      canvas.getContext('2d')!.drawImage(renderer.domElement, 0, 0);
+      return canvas.toDataURL('image/png');
     };
 
     function orbit(event: KeyboardEvent) {
@@ -362,19 +408,44 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     controls.addEventListener('change', changed);
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const started = performance.now();
+    const mapDeadline = performance.now() + 900;
+    const orbitPose = defaultOrbit.clone();
+    const flightTarget = new THREE.Vector3();
     function finishArrival() {
       arrival.current.pending = false;
-      approach = 1;
+      if (!flight) return;
+      remaining = 0;
+      flight = null;
+      camera.position.copy(controls.target).add(cameraOffset);
+      camera.lookAt(controls.target);
       project();
     }
     arrival.current.finish = finishArrival;
+
+    // Keep a high-resolution shadow map around the point being inspected.
+    // Use a wider map for the aerial view, and only redraw it after a large
+    // pan or a change of scale, lighting or geometry.
+    function fitShadows() {
+      const halfSpan = Math.max(camera.right, camera.top) / camera.zoom;
+      const radius = halfSpan > 210 ? 680 : halfSpan > 108 ? 335 : 173;
+      const shadow = sun.shadow.camera;
+      const focus = controls.target;
+      if (shadow.right === radius && Math.hypot(sun.target.position.x - focus.x, sun.target.position.z - focus.z) < radius * .18) return;
+      shadow.left = shadow.bottom = -radius;
+      shadow.right = shadow.top = radius;
+      shadow.far = radius * 3.6;
+      shadow.updateProjectionMatrix();
+      sun.position.sub(sun.target.position).setLength(radius * 1.8);
+      sun.target.position.set(focus.x, 0, focus.z);
+      sun.position.add(sun.target.position);
+      renderer.shadowMap.needsUpdate = true;
+    }
 
     // Keep the annotations attached while orbiting, without re-rendering React on every frame.
     const projected = new THREE.Vector3();
     const roadAnchor = new THREE.Vector3(2, .1, -3);
     function projectLabels() {
-      const theta = controls.getAzimuthalAngle();
+      const theta = flight ? orbitPose.theta : controls.getAzimuthalAngle();
       if (compass.current) compass.current.style.transform = `rotate(${theta + .062}rad)`;
       const pixels = width * camera.zoom / (camera.right - camera.left);
       if (scaleBar.current) {
@@ -389,28 +460,48 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
         node.style.rotate = `${rotation}rad`;
       }
       if (marker.current) {
+        marker.current.style.opacity = String(Math.max(0, 1 - remaining * 5));
         const anchorPoint = marker.current.dataset.filed ? filedRoof : anchor.current;
         if (anchorPoint) position(marker.current, anchorPoint);
       }
       if (street.current) {
-        const tilt = Math.atan(Math.tan(theta) * Math.cos(controls.getPolarAngle()));
+        const tilt = Math.atan(Math.tan(theta) * Math.cos(flight ? orbitPose.phi : controls.getPolarAngle()));
         street.current.style.visibility = pixels >= 4 && Math.abs(tilt) < 1.25 ? 'visible' : 'hidden';
         position(street.current, roadAnchor, tilt);
       }
     }
 
-    renderer.setAnimationLoop(() => {
+    renderer.setAnimationLoop((time) => {
       if (arrival.current.pending) {
-        const t = (performance.now() - started) / 920;
-        if (motion.matches || t >= 1) finishArrival();
+        if (motion.matches) finishArrival();
+        else if (!flight) {
+          if (!arrivalMap.current.ready && time < mapDeadline) return;
+          const { left, right, top, bottom } = bounds(arrivalMap.current.coverage);
+          flight = {
+            target: new THREE.Vector3((left + right) / 2, 1, -(bottom + top) / 2),
+            extent: Math.min(right - left, top - bottom) * .77,
+          };
+        }
+      }
+      if (flight) {
+        const t = flight.started === undefined ? 0 : Math.max(0, time - flight.started) / approachDuration;
+        if (t >= 1) finishArrival();
         else {
-          approach = 1 + .25 * (1 - t) ** 3;
+          remaining = 1 - t * t * (3 - 2 * t);
+          orbitPose.theta = defaultOrbit.theta - approachTurn * remaining;
+          orbitPose.phi = THREE.MathUtils.lerp(defaultOrbit.phi, .37, remaining);
+          flightTarget.lerpVectors(controls.target, flight.target, remaining);
+          camera.position.setFromSpherical(orbitPose).add(flightTarget);
+          camera.lookAt(flightTarget);
           project();
         }
       }
-      controls.update();
+      if (!flight) controls.update();
       if (dirty) {
+        fitShadows();
         renderer.render(scene, camera);
+        // Shader compilation and uploading the first frame can take a while.
+        if (flight && flight.started === undefined) flight.started = performance.now();
         projectLabels();
         dirty = false;
       }
@@ -426,12 +517,7 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
       controls.removeEventListener('change', changed);
       renderer.setAnimationLoop(null);
       controls.dispose();
-      free(environment);
-      free(existingSite);
-      free(study);
-      free(landscaping);
-      free(streetTrees);
-      free(analysis);
+      free(environment, existingSite, study, landscaping, streetTrees, analysis);
       sun.shadow.dispose();
       ground.geometry.dispose();
       ground.material.dispose();
@@ -444,39 +530,41 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
   }, [arrival, onUnavailable, onZoom, compass, scaleBar, capture]);
 
   useEffect(() => {
+    arrivalMap.current = { ready: neighborhoodReady, coverage: context.coverage };
+  }, [neighborhoodReady, context.coverage]);
+
+  useEffect(() => {
+    padding.current = inset;
+    built.current?.resize();
+  }, [inset, focusMode, sheetExpanded]);
+
+  useEffect(() => {
     if (!built.current) return;
     const { sun, sky, refreshShadows } = built.current;
     const angle = (hour - 12) * Math.PI / 13;
     const warmth = Math.abs(Math.sin(angle)) ** 3;
-    const radius = exploring ? 680 : 150;
-    const shadow = sun.shadow.camera;
-    shadow.left = shadow.bottom = -radius;
-    shadow.right = shadow.top = radius;
-    shadow.far = exploring ? 2400 : 550;
-    shadow.updateProjectionMatrix();
-    sun.target.position.set(center[0], 0, -center[1]);
     sun.position.set(-Math.sin(angle) * 210, Math.cos(angle) * 210, 82)
-      .multiplyScalar(exploring ? 5 : 1).add(sun.target.position);
+      .setLength(sun.shadow.camera.right * 1.8).add(sun.target.position);
     sun.color.set('#fffaf2').lerp(new THREE.Color('#ffae67'), warmth ** 2);
     sun.intensity = 2.26 + warmth * 1.18;
     sky.intensity = 1.72 - warmth * .51;
     refreshShadows();
-  }, [hour, center, exploring]);
+  }, [hour]);
 
   useEffect(() => {
     if (!built.current) return;
     const { environment: group, existingSite, refreshShadows } = built.current;
-    ground(group, context.water, '#80aeb2', .014, 'water');
-    ground(group, context.roadAreas, '#aaa9a4', .02, 'street');
+    treeSites.current = urbanGround(group, context);
+    ground(group, context.water, '#71a7ad', .014, 'water');
+    ground(group, context.roadAreas, '#8e9091', .02, 'street');
     group.add(
       mapEdges(context.water.flat(), '#b6c3b7', .028, .77),
       mapEdges(context.roadEdges, '#fcfbef', .035, .94),
       mapEdges(context.roadLines, '#fcf9ef', .036, .88, true),
-      cityBuildings(context.buildings.filter(({ subject }) => !subject)),
     );
-    existingSite.add(cityBuildings(context.buildings.filter(({ subject }) => subject)));
+    addCity(context.buildings, group, existingSite);
     refreshShadows();
-    return () => { free(group); free(existingSite); };
+    return () => free(group, existingSite);
   }, [context]);
 
   useEffect(() => {
@@ -484,7 +572,7 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     const { environment, existingSite, streetTrees, landscaping, analysis, study, controls, grid, refreshShadows } = built.current;
     environment.visible = showContext || exploring;
     existingSite.visible = exploring;
-    streetTrees.visible = trees && showContext && !exploring;
+    streetTrees.visible = trees && (showContext || exploring);
     landscaping.visible = trees && !exploring;
     study.visible = analysis.visible = !exploring;
     grid.visible = !environment.visible;
@@ -498,7 +586,7 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
   useEffect(() => {
     if (!built.current) return;
     const { streetTrees, refreshShadows } = built.current;
-    streetscape(streetTrees, context, scenario.parcel);
+    streetscape(streetTrees, treeSites.current, scenario.parcel);
     refreshShadows();
     return () => free(streetTrees);
   }, [context, scenario.parcel]);
@@ -552,6 +640,7 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
   useEffect(() => {
     if (!built.current) return;
     const { camera, controls, resize } = built.current;
+    [controls.minZoom, controls.maxZoom] = zoomRange;
     viewport.current = frame;
     const damping = controls.enableDamping;
     controls.enableDamping = false;
@@ -563,7 +652,7 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     controls.update();
     controls.enableDamping = damping;
     resize();
-  }, [cameraReset, center, frame, exploring]);
+  }, [cameraReset, center, frame, exploring, zoomRange]);
 
   useEffect(() => {
     if (!built.current) return;
@@ -574,7 +663,8 @@ export function Scene3D({ context, hour, trees, labels, compass, scaleBar, captu
     built.current.repaint();
   }, [zoom]);
 
-  return <div className="scene-canvas" ref={host} data-dock={!exploring} data-tower={!exploring && concept?.id === 'taller-condo'}>
+  return <div className="scene-canvas" ref={host} data-site={!exploring} data-dock={!exploring && !focusMode}
+    data-expanded={sheetExpanded} data-tower={!exploring && concept?.id === 'taller-condo'}>
     {exploring && <div ref={marker} className="roof-tag" data-filed="true">Deed 3128</div>}
     {labels && !exploring && concept && <div ref={marker} className="roof-tag" aria-hidden="true">
       {Number(concept.height.toFixed(3))} m

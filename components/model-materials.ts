@@ -9,9 +9,10 @@ export function randomStream(seed: number) {
 
 // All parts use the survey's x/y plane and heights in metres. Batch repeated
 // details into instances so balconies, railings, vehicles and trees stay cheap to orbit.
-type Part = 'box' | 'trunk' | 'leaf' | 'crown' | 'shade';
+type Part = 'box' | 'drum' | 'trunk' | 'leaf' | 'crown' | 'canopy' | 'shade';
 type Instance = { transform: THREE.Matrix4; tint: THREE.Color };
 type Paint = string | THREE.Color;
+export type PartLibrary = Map<Part, { geometry: THREE.BufferGeometry; material: THREE.Material }>;
 
 function shadeTexture() {
   const size = 64;
@@ -28,6 +29,7 @@ function shadeTexture() {
 
 function geometry(part: Part) {
   if (part === 'box') return new THREE.BoxGeometry();
+  if (part === 'drum') return new THREE.CylinderGeometry(.5, .5, 1, 14);
   if (part === 'trunk') return new THREE.CylinderGeometry(.32, .5, 1, 7);
   if (part === 'shade') return new THREE.PlaneGeometry().rotateX(-Math.PI / 2);
 
@@ -56,11 +58,12 @@ function geometry(part: Part) {
     vertex(p.multiplyScalar(distortion(p.clone().normalize())), .65);
   }
   core.dispose();
-  for (let i = 0; i < 118; i++) {
+  const sprays = part === 'canopy' ? 58 : 118;
+  for (let i = 0; i < sprays; i++) {
     const direction = new THREE.Vector3().setFromSphericalCoords(1, Math.acos(2 * random() - 1), i * 2.4);
     const center = direction.clone().multiplyScalar((.39 + random() * .08) * distortion(direction));
     const tangent = new THREE.Vector3(random() - .5, random() - .5, random() - .5)
-      .cross(direction).normalize().multiplyScalar(.06 + random() * .075);
+      .cross(direction).normalize().multiplyScalar(.06 + random() * (part === 'canopy' ? .098 : .075));
     const top = center.clone().addScaledVector(direction, .06 + random() * .11);
     const shade = .74 + random() * .66;
     vertex(center.clone().add(tangent), shade);
@@ -79,7 +82,7 @@ function geometry(part: Part) {
 }
 
 export class ModelParts {
-  private batches: Record<Part, Instance[]> = { box: [], trunk: [], leaf: [], crown: [], shade: [] };
+  private batches: Record<Part, Instance[]> = { box: [], drum: [], trunk: [], leaf: [], crown: [], canopy: [], shade: [] };
   private part = new THREE.Object3D();
 
   add(kind: Part, color: Paint, x: number, y: number, elevation: number, width: number, depth: number,
@@ -96,16 +99,22 @@ export class ModelParts {
     this.add('shade', '#1a2117', x, y, elevation, width, depth, 1, angle);
   }
 
-  finish(group: THREE.Group) {
+  finish(group: THREE.Group, library: PartLibrary = new Map()) {
     for (const [kind, parts] of Object.entries(this.batches) as [Part, Instance[]][]) {
       if (!parts.length) continue;
       const shade = kind === 'shade';
-      const material = shade
-        ? new THREE.MeshBasicMaterial({ map: shadeTexture(), transparent: true, depthWrite: false, opacity: .38 })
-        : new THREE.MeshLambertMaterial({
-          vertexColors: kind === 'crown', side: kind === 'crown' ? THREE.DoubleSide : THREE.FrontSide,
-        });
-      const mesh = new THREE.InstancedMesh(geometry(kind), material, parts.length);
+      let model = library.get(kind);
+      if (!model) {
+        const foliage = kind === 'crown' || kind === 'canopy';
+        const material = shade
+          ? new THREE.MeshBasicMaterial({ map: shadeTexture(), transparent: true, depthWrite: false, opacity: .38 })
+          : new THREE.MeshLambertMaterial({
+            vertexColors: foliage, side: foliage ? THREE.DoubleSide : THREE.FrontSide,
+          });
+        model = { geometry: geometry(kind), material };
+        library.set(kind, model);
+      }
+      const mesh = new THREE.InstancedMesh(model.geometry, model.material, parts.length);
       parts.forEach(({ transform, tint }, index) => {
         mesh.setMatrixAt(index, transform);
         mesh.setColorAt(index, tint);

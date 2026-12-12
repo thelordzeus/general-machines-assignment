@@ -140,11 +140,7 @@ export function residence(group: THREE.Group, concept: Concept) {
 
 const paints = ['#fcfaf1', '#eff0e9', '#5c6a71', '#272e32', '#e6e4d9', '#a95139', '#95a1a0'];
 
-function vehicle(parts: ModelParts, bay: Ring, random: () => number) {
-  const [a, b] = edges(bay).find(([[x, y], [u, v]]) => Math.hypot(x - u, y - v) > 4) ?? [];
-  if (!a || !b) return;
-  const angle = Math.atan2(b[1] - a[1], b[0] - a[0]) + (random() > .5 ? Math.PI : 0);
-  const cx = (bay[0][0] + bay[2][0]) / 2, cy = (bay[0][1] + bay[2][1]) / 2;
+export function vehicle(parts: ModelParts, cx: number, cy: number, angle: number, random: () => number) {
   const paint = paints[Math.floor(random() * paints.length)];
   const high = random() > .58;
   const glazing = high ? 1.31 : 1.17;
@@ -175,7 +171,12 @@ export function parking(group: THREE.Group, bays: Ring[]) {
       const angle = Math.atan2(by - ay, bx - ax);
       parts.add('box', '#fffbf2', (ax + bx) / 2, (ay + by) / 2, .09, span, .095, .012, angle);
     }
-    if (random() < .57) vehicle(parts, bay, random);
+    if (random() < .57) {
+      const [a, b] = edges(bay).find(([[x, y], [u, v]]) => Math.hypot(x - u, y - v) > 4) ?? [];
+      if (!a || !b) continue;
+      const angle = Math.atan2(b[1] - a[1], b[0] - a[0]) + (random() > .5 ? Math.PI : 0);
+      vehicle(parts, (bay[0][0] + bay[2][0]) / 2, (bay[0][1] + bay[2][1]) / 2, angle, random);
+    }
   }
   parts.finish(group);
 }
