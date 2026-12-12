@@ -3,7 +3,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { RuleOverlay } from '@/lib/envelope-overlay';
-import { frontageRun } from '@/lib/geometry';
+import { frontageRun, signedArea } from '@/lib/geometry';
 import type { Concept, MapContext, Point, Region, Ring, Scenario, StudyEvaluation } from '@/lib/types';
 
 function path(ring: Ring) {
@@ -12,6 +12,22 @@ function path(ring: Ring) {
 
 function regionPath(region: Region) {
   return region.flatMap((polygon) => polygon.map(path)).join(' ');
+}
+
+function Dimension({ a, b, scale, winding, front = false }: {
+  a: Point; b: Point; scale: number; winding: number; front?: boolean;
+}) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const span = Math.hypot(dx, dy);
+  if (span / scale < 20) return null;
+  const label = (front && span / scale > 145 ? 'Frontage  ·  ' : '') + span.toFixed(2) + ' m';
+  const x = (a[0] + b[0]) / 2 + winding * dy / span * 22 * scale;
+  const y = -(a[1] + b[1]) / 2 + winding * dx / span * 22 * scale;
+  const width = 18 + label.length * 6;
+  return <g transform={`translate(${x} ${y}) scale(${scale})`} aria-hidden="true" pointerEvents="none">
+    <rect x={-width / 2} y={-12} width={width} height={24} rx={6} fill={front ? '#253d33' : '#fff'} stroke="#33453522" />
+    <text fill={front ? '#fff' : '#22372c'} fontWeight="560" fontSize="11" textAnchor="middle" dy=".35em">{label}</text>
+  </g>;
 }
 
 function RuleHighlight({ overlay }: { overlay: RuleOverlay }) {
@@ -29,13 +45,13 @@ function RuleHighlight({ overlay }: { overlay: RuleOverlay }) {
 
 const ContextLayer = memo(function ContextLayer({ context, zone }: { context: MapContext; zone: Region }) {
   return <g fillRule="evenodd" aria-hidden="true">
-    <path d={regionPath(context.water)} fill="#215768" />
-    <path d={regionPath(context.roadAreas)} fill="#455766" stroke="#647b87" strokeWidth=".15" />
-    {context.roadLines.map((line, i) => <polyline key={i} points={line.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#a1afb5" opacity=".5" strokeWidth=".25" strokeDasharray="1.8 1.5" />)}
+    <path d={regionPath(context.water)} fill="#9fc7cd" />
+    <path d={regionPath(context.roadAreas)} fill="#bcbdb7" stroke="#9b9e99" strokeWidth=".15" />
+    {context.roadLines.map((line, i) => <polyline key={i} points={line.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#ffffff" opacity=".5" strokeWidth=".25" strokeDasharray="1.8 1.5" />)}
     {context.buildings.filter((building) => !building.subject).map((building) => (
-      <path key={building.id} d={regionPath(building.shape)} fill={building.height === null ? 'none' : '#566773'} stroke="#7a8e98" strokeWidth=".18" />
+      <path key={building.id} d={regionPath(building.shape)} fill={building.height === null ? 'none' : '#dfded7'} stroke="#b5b7ae" strokeWidth=".22" />
     ))}
-    <path d={regionPath(zone)} fill="none" stroke="#78b9af" strokeWidth=".3" strokeDasharray="2 2" />
+    <path d={regionPath(zone)} fill="none" stroke="#53837b" strokeWidth=".3" strokeDasharray="2 2" />
   </g>;
 });
 
@@ -195,42 +211,48 @@ export function PlanView({
     onPointerCancel={cancel} onLostPointerCapture={cancel}>
     <defs>
       <pattern id="metre-grid" patternUnits="userSpaceOnUse" width="10" height="10">
-        <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#3d5360" strokeWidth=".22" />
+        <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#dae0d9" strokeWidth=".22" />
       </pattern>
       <pattern id="landscape-grid" patternUnits="userSpaceOnUse" width="2.5" height="2.5">
-        <circle cx="1.25" cy="1.25" r=".18" fill="#91d6a1" opacity=".76" />
+        <circle cx="1.25" cy="1.25" r=".18" fill="#91a77a" opacity=".76" />
       </pattern>
     </defs>
     <rect x={center[0] - width} y={-center[1] - height} width={2 * width} height={2 * height} fill="url(#metre-grid)" aria-hidden="true" />
     {showContext && <ContextLayer context={context} zone={zone} />}
     {draft ? <g aria-hidden="true">
-      <polyline points={draft.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#e6f3ec" strokeWidth=".55" />
-      {draft.length >= 2 && <line x1={draft[0][0]} y1={-draft[0][1]} x2={draft[1][0]} y2={-draft[1][1]} stroke="#ffc985" strokeWidth=".7" />}
-      {draft.map(([x, y], index) => <circle key={index} cx={x} cy={-y} r={4 * metresPerPixel} fill="#e6f3ec" />)}
+      <polyline points={draft.map(([x, y]) => `${x},${-y}`).join(' ')} fill="none" stroke="#296d56" strokeWidth=".55" />
+      {draft.length >= 2 && <line x1={draft[0][0]} y1={-draft[0][1]} x2={draft[1][0]} y2={-draft[1][1]} stroke="#dd602c" strokeWidth=".7" />}
+      {draft.length > 1 && <Dimension a={draft[0]} b={draft[1]} scale={metresPerPixel} winding={Math.sign(signedArea(draft)) || -1} front />}
+      {draft.map(([x, y], index) => <circle key={index} cx={x} cy={-y} r={4 * metresPerPixel} fill="#296d56" />)}
       <path d={`M ${center[0] - 1.5} ${-center[1]} h 3 M ${center[0]} ${-center[1] - 1.5} v 3`}
-        stroke="#ffc985" fill="none" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+        stroke="#dd602c" fill="none" strokeWidth="1" vectorEffect="non-scaling-stroke" />
     </g> : <>
-      <path d={path(scenario.parcel)} fill="#233c35" fillOpacity=".86" stroke="#e5e9db" strokeWidth=".48" strokeLinejoin="round" aria-hidden="true" />
+      <path d={path(scenario.parcel)} fill="#dae5c8" stroke="#225443" strokeWidth=".48" strokeLinejoin="round" aria-hidden="true" />
       {concept && <g fillRule="evenodd" aria-hidden="true">
         <path d={regionPath(allowance?.planting ?? concept.planting)} fill="url(#landscape-grid)" />
-        <path d={regionPath(concept.paving)} fill="#52625a" />
-        {concept.parking.map((bay, i) => <path key={i} d={path(bay)} fill="none" stroke="#a8b7a8" strokeWidth=".17" />)}
+        <path d={regionPath(concept.paving)} fill="#afb0a9" />
+        {concept.parking.map((bay, i) => <path key={i} d={path(bay)} fill="none" stroke="#fffdf5" strokeWidth=".17" />)}
       </g>}
       {evaluation && evaluation.siteReview.waterOverlapArea > 0 &&
         <path d={regionPath(evaluation.siteReview.waterOverlap)} className="water-overlap" fillRule="evenodd" fill="#327981" stroke="#8bd3d7" strokeWidth=".42" aria-hidden="true" />}
       {showEnvelope && evaluation && evaluation.setbackRegion.length > 0 &&
         <path d={regionPath(evaluation.setbackRegion)} className="setback-outline" fillRule="evenodd" fill="none"
-          stroke="#a7c0ba" strokeWidth={allowance ? '.24' : '.5'} strokeDasharray="1.4 1.3" aria-hidden="true" />}
-      {allowance && <path d={regionPath(allowance.region)} fillRule="evenodd" fill="#74cfd233" stroke="#74cfd2" strokeWidth=".42" aria-hidden="true" />}
-      {concept && <path d={path(concept.footprint)} fill={needsSiteReview ? '#e3ba77' : '#a3e6bb'}
-        stroke={needsSiteReview ? '#f8dfa8' : '#e3fff0'} strokeWidth=".45" aria-hidden="true" />}
+          stroke="#366459" strokeWidth={allowance ? '.24' : '.5'} strokeDasharray="1.4 1.3" aria-hidden="true" />}
+      {allowance && <path d={regionPath(allowance.region)} fillRule="evenodd" fill="#4fc8b333" stroke="#38968b" strokeWidth=".42" aria-hidden="true" />}
+      {concept && <path d={path(concept.footprint)} fill={needsSiteReview ? '#49715f' : '#3b705c'}
+        stroke={needsSiteReview ? '#28503e' : '#214639'} strokeWidth=".45" aria-hidden="true" />}
       {evaluation && <line x1={evaluation.road.far[0][0]} y1={-evaluation.road.far[0][1]} x2={evaluation.road.far[1][0]} y2={-evaluation.road.far[1][1]}
-        stroke="#efc17e" strokeWidth=".35" strokeDasharray="2 1" aria-hidden="true" />}
+        stroke="#ea652d" strokeWidth=".35" strokeDasharray="2 1" aria-hidden="true" />}
       {overlay && <RuleHighlight overlay={overlay} />}
-      <line x1={ax} y1={-ay} x2={bx} y2={-by} stroke="#efc17e" strokeWidth=".65" aria-hidden="true" />
+      <line x1={ax} y1={-ay} x2={bx} y2={-by} stroke="#ea652d" strokeWidth=".65" aria-hidden="true" />
+      <Dimension a={[ax, ay]} b={[bx, by]} scale={metresPerPixel} winding={Math.sign(signedArea(scenario.parcel))} front />
+      {selectedVertex !== scenario.frontage && <Dimension a={scenario.parcel[selectedVertex]} b={scenario.parcel[(selectedVertex + 1) % scenario.parcel.length]}
+        scale={metresPerPixel} winding={Math.sign(signedArea(scenario.parcel))} />}
       {scenario.parcel.map(([x, y], index) => <g key={index}>
-        <circle cx={x} cy={-y} r={(selectedVertex === index ? 5 : 3) * metresPerPixel} fill={selectedVertex === index ? '#f3bc71' : '#e5f6e7'}
-          stroke="#20312b" strokeWidth="1.2" vectorEffect="non-scaling-stroke" aria-hidden="true" />
+        <circle cx={x} cy={-y} r={(selectedVertex === index ? 8 : 4.5) * metresPerPixel} fill={selectedVertex === index ? '#e5662d' : '#ffffff'}
+          stroke={selectedVertex === index ? "white" : "#1b5747"} strokeWidth="1.8" vectorEffect="non-scaling-stroke" aria-hidden="true" />
+        {selectedVertex === index && <text aria-hidden="true" x={x} y={-y} fill="white" textAnchor="middle" dy=".34em"
+          fontWeight={650} fontSize={(index < 9 ? 10 : 8) * metresPerPixel}>{index + 1}</text>}
         <circle cx={x} cy={-y} r={hitRadius} fill="transparent" className="plan-handle" tabIndex={0} role="button"
           aria-label={`Plot corner ${index + 1}`} aria-pressed={index === selectedVertex} onFocus={() => reveal(index)}
           onKeyDown={(event) => {

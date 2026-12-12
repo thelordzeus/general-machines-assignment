@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { signedArea } from '@/lib/geometry';
 import type { ContextBuilding, ElevatedPoint, Point, Ring } from '@/lib/types';
+import { ModelParts } from './model-materials';
 
-const palette = ['#8b98a2', '#a0a6a8', '#798b9b', '#94a1a8', '#b1aaa0', '#879398'].map((hex) => new THREE.Color(hex));
+const palette = ['#e8e7e0', '#ece9e3', '#edece8', '#e3e1db', '#dfdcd5', '#f3f2ee'].map((hex) => new THREE.Color(hex));
 
 function openRing(ring: Ring) {
   const [x, y] = ring[0];
@@ -13,6 +14,7 @@ function openRing(ring: Ring) {
 // Bake the static city into one mesh and line layers. The study overlays can redraw independently.
 export function cityBuildings(buildings: ContextBuilding[]) {
   const group = new THREE.Group();
+  const details = new ModelParts();
   const positions: number[] = [];
   const colors: number[] = [];
   const roofEdges: number[] = [];
@@ -39,7 +41,7 @@ export function cityBuildings(buildings: ContextBuilding[]) {
         continue;
       }
       const levels = Math.max(1, Math.min(24, Math.round(building.storeys ?? height / 3.4)));
-      const roof = palette[building.id % palette.length];
+      const roof = building.subject ? new THREE.Color('#679886') : palette[building.id % palette.length];
       const [outer, ...holes] = rings.map((ring) => ring.map(([x, y]) => new THREE.Vector2(x, y)));
       const points = rings.flat();
       for (const triangle of THREE.ShapeUtils.triangulateShape(outer, holes)) {
@@ -58,14 +60,27 @@ export function cityBuildings(buildings: ContextBuilding[]) {
 
           const nx = winding * dy / length;
           const ny = -winding * dx / length;
-          const light = Math.max(0, nx * -.75 + ny * .66);
-          const wall = roof.clone().multiplyScalar(0.46 + 0.28 * light);
-          const base = wall.clone().multiplyScalar(0.54);
+          const wall = roof.clone().multiplyScalar(.98);
+          const base = wall.clone().multiplyScalar(.68);
           const grade = 0.035;
           vertex(a, grade, base); vertex(b, grade, base); vertex(b, height, wall);
           vertex(a, grade, base); vertex(b, height, wall); vertex(a, height, wall);
 
           roofEdges.push(a[0], height + 0.033, -a[1], b[0], height + 0.033, -b[1]);
+          if (length > 1 && Math.hypot(a[0], a[1] + 30) < 130) {
+            const angle = Math.atan2(dy, dx);
+            const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+            details.add('box', '#f7f7f2', x - nx * .11, y - ny * .11, height + .14, length, .24, .29, angle);
+            for (let dist = 1.5; dist < length; dist += 3) {
+              const px = a[0] + dx * dist / length, py = a[1] + dy * dist / length;
+              details.shadow(px, py, 8, 5, angle, .013);
+              if (height > 4 && dist < length - .8) {
+                for (let storey = 0; storey < levels; storey++) {
+                  details.add('box', '#c7c8c4', px, py, (storey + .55) * height / levels, 1.55, .08, 1.4, angle);
+                }
+              }
+            }
+          }
           for (let floor = 1; floor < levels; floor++) {
             const y = height * floor / levels;
             courses.push(a[0] + nx * .025, y, -a[1] - ny * .025, b[0] + nx * .025, y, -b[1] - ny * .025);
@@ -78,8 +93,11 @@ export function cityBuildings(buildings: ContextBuilding[]) {
   const mesh = new THREE.BufferGeometry();
   mesh.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   mesh.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  group.add(new THREE.Mesh(mesh, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })));
-  group.add(mapLines(roofEdges, '#b0bec7', 0.62), mapLines(courses, '#9aaebc', 0.29), mapLines(unknownHeightEdges, '#9bacb8', 0.9));
+  mesh.computeVertexNormals();
+  const city = new THREE.Mesh(mesh, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  city.castShadow = city.receiveShadow = true;
+  group.add(city, mapLines(roofEdges, '#ffffff', .64), mapLines(courses, '#f9faf7', .5), mapLines(unknownHeightEdges, '#9a9990', .95));
+  details.finish(group);
   return group;
 }
 

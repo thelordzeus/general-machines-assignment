@@ -9,7 +9,13 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000` to see the full-screen 3D map. Select **Draw plot** to start an outline or **Edit plot** to move corners. In 3D, drag or use the arrow keys to orbit. Scroll or pinch to zoom. **Explore** opens the wider read-only neighborhood, and **Back to site** returns to the current study. Use **Inputs** in the floating project panel to change the use, height, scale or frontage. On a phone, the project panel expands from the bottom of the screen.
+Open `http://localhost:3000` to see the 3D map. Select a building beneath the model to compare concepts. **Overview** shows the selected design’s floor area, site coverage and rule checks. **Inputs** changes the use, height, scale and frontage. On a phone, tap a section to expand the bottom panel.
+
+Select **Draw plot** to start an outline or **Edit plot** to move corners. In 3D, drag or use the arrow keys to orbit. Scroll or pinch to zoom. **Explore** shows the existing filed buildings in the wider neighborhood. **Back to site** restores the proposal.
+
+**Layers** controls the envelope, neighborhood, vegetation and labels. **Sunlight** changes the direction and warmth of the light. Roof equipment, façades, landscaping, vehicles and lighting are illustrative. The daylight presets do not simulate a particular date or certify solar access. The evaluation uses the original site evidence and calculated geometry.
+
+**Export study** prints the selected design and its checks, saves a PNG of the current 3D view, or downloads the scenario and evaluation as JSON. These exports run locally in the browser.
 
 ## Build and host
 
