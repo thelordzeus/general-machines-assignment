@@ -3,6 +3,7 @@ import type { Point, Region, Ring } from './types';
 const tolerance = 1e-7;
 export const maxCoordinate = 1_000;
 export const maxParcelCorners = 256;
+export const minParcelEdgeLength = 0.2;
 export const editorCoordinateScale = 100;
 
 export const plus = ([ax, ay]: Point, [bx, by]: Point): Point => [ax + bx, ay + by];
@@ -15,6 +16,28 @@ export const ringRegion = (ring: Ring): Region => [[ring]];
 
 export function edges(ring: Ring): [Point, Point][] {
   return ring.map((point, i) => [point, ring[(i + 1) % ring.length]]);
+}
+
+export function hasMinimumEdgeLength(a: Point, b: Point) {
+  // Subtracting shifted coordinates can round a nominal 0.20 m edge down.
+  return length(minus(a, b)) >= minParcelEdgeLength - tolerance;
+}
+
+export function insertParcelCorner(parcel: Ring, frontage: number, selected: number) {
+  if (parcel.length >= maxParcelCorners) return null;
+  // Keep the frontage intact by splitting the following edge instead.
+  const edge = selected === frontage ? (selected + 1) % parcel.length : selected;
+  const a = parcel[edge];
+  const b = parcel[(edge + 1) % parcel.length];
+  const midpoint = multiply(plus(a, b), 0.5);
+  if (!hasMinimumEdgeLength(a, midpoint) || !hasMinimumEdgeLength(midpoint, b)) return null;
+
+  const vertex = edge + 1;
+  return {
+    parcel: [...parcel.slice(0, vertex), midpoint, ...parcel.slice(vertex)],
+    frontage: frontage > edge ? frontage + 1 : frontage,
+    vertex,
+  };
 }
 
 export function frontageRun(parcel: Ring, selected: number) {
@@ -110,8 +133,7 @@ function segmentsCross(a: Point, b: Point, c: Point, d: Point) {
 export function isSimpleParcel(ring: Ring) {
   const sides = edges(ring);
   return Math.abs(signedArea(ring)) >= 25 && sides.every(([a, b], i) => {
-    // Subtracting shifted coordinates can round a nominal 0.20 m edge down.
-    if (length(minus(a, b)) < 0.2 - tolerance) return false;
+    if (!hasMinimumEdgeLength(a, b)) return false;
     const previous = ring[(i - 1 + ring.length) % ring.length];
     const incoming = minus(a, previous);
     const outgoing = minus(b, a);

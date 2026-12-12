@@ -3,8 +3,50 @@ import { test } from 'node:test';
 import { subtract, subtractPlanting } from '../lib/clipping.ts';
 import { condoFrontage } from '../lib/condo-frontage.ts';
 import { allAroundClearance, classifyBlock, classifyScheme, filedCondoBlocks, openingFacadeSpacing, parkingBayMinimum } from '../lib/condo-rules.ts';
-import { areaOf, bounds, rectangle, ringRegion } from '../lib/geometry.ts';
+import { areaOf, bounds, insertParcelCorner, isSimpleParcel, maxParcelCorners, rectangle, ringRegion } from '../lib/geometry.ts';
 import { mappedRoadJunctions } from '../lib/road-context.ts';
+import { initialScenario } from '../lib/site.ts';
+
+test('repeated midpoint inserts stop at the last valid filed plot', () => {
+  for (const [corner, splits] of [[8, 6], [9, 4]]) {
+    let plot = { ...initialScenario, vertex: corner - 1 };
+    for (let i = 0; i < splits; i++) {
+      plot = insertParcelCorner(plot.parcel, plot.frontage, plot.vertex);
+      assert.ok(plot && isSimpleParcel(plot.parcel), `Corner ${corner}, split ${i + 1}`);
+    }
+    const before = structuredClone(plot);
+    assert.equal(insertParcelCorner(plot.parcel, plot.frontage, plot.vertex), null);
+    assert.deepEqual(plot, before);
+  }
+});
+
+test('a 0.40 m edge can split into two valid 0.20 m edges, including at shifted coordinates', () => {
+  const exact = rectangle(512, 0, 512.4, 80);
+  const split = insertParcelCorner(exact, 1, 0);
+  assert.ok(split && isSimpleParcel(split.parcel));
+  assert.deepEqual(split.parcel[split.vertex], [512.2, 80]);
+  assert.equal(split.frontage, 2);
+  const short = rectangle(512, 0, 512.399999, 80);
+  assert.ok(isSimpleParcel(short));
+  assert.equal(insertParcelCorner(short, 1, 0), null);
+});
+
+test('insertion checks the edge after a protected frontage, the closing edge and the corner limit', () => {
+  const parcel = rectangle(0, 0, 100, 0.3);
+  assert.equal(insertParcelCorner(parcel, 0, 0), null);
+  assert.equal(insertParcelCorner(parcel, 0, 3), null);
+  const split = insertParcelCorner(parcel, 3, 3);
+  assert.ok(split && isSimpleParcel(split.parcel));
+  assert.equal(split.frontage, 4);
+  assert.deepEqual(split.parcel[split.vertex], [50, 0.3]);
+
+  const full = Array.from({ length: maxParcelCorners }, (_, i) => {
+    const angle = 2 * Math.PI * i / maxParcelCorners;
+    return [100 * Math.cos(angle), 100 * Math.sin(angle)];
+  });
+  assert.ok(isSimpleParcel(full));
+  assert.equal(insertParcelCorner(full, 0, 1), null);
+});
 
 test('planting reclips a cutout that shares a positive-length edge with the shell', () => {
   const ground = ringRegion([[50.0436, -51.9195], [23.3368, 95.6838], [-55.385, 81.4402], [-28.6782, -66.1632]]);

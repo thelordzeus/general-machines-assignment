@@ -14,7 +14,10 @@ import { ruleOverlay } from '@/lib/envelope-overlay';
 import { formatStudyHeight } from '@/lib/envelope-rules';
 import { readEvaluationResponse } from '@/lib/evaluation-response';
 import type { EvaluationResponse } from '@/lib/evaluation-response';
-import { bounds, editorCoordinateScale, isSimpleParcel, maxCoordinate, maxParcelCorners } from '@/lib/geometry';
+import {
+  bounds, edges, editorCoordinateScale, hasMinimumEdgeLength, insertParcelCorner, isSimpleParcel,
+  maxCoordinate, maxParcelCorners, minParcelEdgeLength,
+} from '@/lib/geometry';
 import { filedSubjectBuildings, withFiledBuildingHeights } from '@/lib/map-display';
 import { initialScenario, isFiledParcel, site, sources } from '@/lib/site';
 import type { BuildingUse, Check as RuleCheck, Concept, EnvelopeRuleId, Evaluation, MapContext, Point, Ring, RuleBasis, Scenario, SiteContext } from '@/lib/types';
@@ -32,6 +35,12 @@ const Scene3D = dynamic(() => import('./scene-3d').then((module) => module.Scene
 const format = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const fixed = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const scenarioWidth = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const minimumEdgeMessage = `Each edge must be at least ${fixed.format(minParcelEdgeLength)} m long.`;
+
+function outlineMessage(parcel: Ring, message: string) {
+  return edges(parcel).some(([a, b]) => !hasMinimumEdgeLength(a, b)) ? `${minimumEdgeMessage} ${message}` : message;
+}
+
 const conceptOptions = [
   { id: 'courtyard', name: 'Courtyard Wing' },
   { id: 'taller-condo', name: 'Taller Condo' },
@@ -297,7 +306,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
             ? payload.error : response.ok && payload !== null ? 'The rule server returned an incomplete result.' : 'The scenario could not be evaluated.';
           setResult({ scenario, error: {
             title: invalidOutline ? 'Outline needs attention' : 'Evaluation unavailable',
-            message: `${message} ${invalidOutline ? 'Edit the outline to retry.' : 'Change an input to retry.'}`,
+            message: invalidOutline ? `${outlineMessage(scenario.parcel, message)} Edit the outline to retry.` : `${message} Change an input to retry.`,
           } });
         }
       } catch {
@@ -343,6 +352,10 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   const needsSiteReview = showSiteReviewWarning || waterNearby;
   const filedOutline = isFiledParcel(scenario.parcel);
   const filedRoad = !draft && filedOutline && scenario.frontage === 0 && scenario.roadWidth === site.frontageWidth;
+  const insertion = useMemo(() => insertParcelCorner(scenario.parcel, scenario.frontage, vertex),
+    [scenario.parcel, scenario.frontage, vertex]);
+  const insertionHint = scenario.parcel.length >= maxParcelCorners ? `This plot has reached the ${maxParcelCorners}-corner limit.`
+    : insertion ? minimumEdgeMessage : `To insert a corner, choose an edge at least ${fixed.format(2 * minParcelEdgeLength)} m long. ${minimumEdgeMessage}`;
   const outsideZone = evaluation?.status === 'outside-zone';
   const zoneApplies = evaluation && !outsideZone;
   const pending = !draft && !current;
@@ -412,14 +425,9 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
   }
 
   function insertVertex() {
-    const edge = vertex === scenario.frontage ? (vertex + 1) % scenario.parcel.length : vertex;
-    const [ax, ay] = scenario.parcel[edge];
-    const [bx, by] = scenario.parcel[(edge + 1) % scenario.parcel.length];
-    const parcel: Scenario['parcel'] = [
-      ...scenario.parcel.slice(0, edge + 1), [(ax + bx) / 2, (ay + by) / 2], ...scenario.parcel.slice(edge + 1),
-    ];
-    setScenario({ ...scenario, parcel, frontage: scenario.frontage > edge ? scenario.frontage + 1 : scenario.frontage });
-    setVertex(edge + 1);
+    if (!insertion) return;
+    setScenario({ ...scenario, parcel: insertion.parcel, frontage: insertion.frontage });
+    setVertex(insertion.vertex);
   }
 
   function removeVertex() {
@@ -470,7 +478,7 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
   function finishDraft() {
     if (!draft || !isSimpleParcel(draft)) {
-      setDraftError('Use distinct corners, no crossing edges and at least 25 m².');
+      setDraftError(outlineMessage(draft ?? [], 'Use distinct corners, no crossing edges and at least 25 m².'));
       return;
     }
     setScenario((previous) => ({ ...previous, parcel: draft, frontage: 0 }));
@@ -841,10 +849,13 @@ export function Studio({ context, initialEvaluation }: { context: SiteContext; i
 
             <div className="setback-summary"><div><span>Front setback</span><strong>{evaluation?.frontSetback != null ? `${format.format(evaluation.frontSetback)} m` : '—'}</strong></div><div><span>Private edges</span><strong>{evaluation?.privateSetback != null ? `${format.format(evaluation.privateSetback)} m` : '—'}</strong></div></div>
 
-            {view === 'plan' && !draft && <div className="vertex-actions">
-              <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
-              <button className="icon-button" data-usage="insert-corner" onClick={insertVertex} disabled={scenario.parcel.length >= maxParcelCorners} aria-label="Insert a plot corner"><Plus /></button>
-              <button className="icon-button" data-usage="remove-corner" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
+            {view === 'plan' && !draft && <div>
+              <div className="vertex-actions">
+                <label htmlFor="selected-vertex">Corner</label><select id="selected-vertex" value={vertex} aria-describedby="corner-insertion-hint" onChange={(event) => setVertex(Number(event.target.value))}>{scenario.parcel.map((_, i) => <option value={i} key={i}>{i + 1}</option>)}</select>
+                <button className="icon-button" data-usage="insert-corner" onClick={insertVertex} disabled={!insertion} aria-label="Insert a plot corner" aria-describedby="corner-insertion-hint"><Plus /></button>
+                <button className="icon-button" data-usage="remove-corner" onClick={removeVertex} disabled={scenario.parcel.length <= 3 || vertex === scenario.frontage || vertex === (scenario.frontage + 1) % scenario.parcel.length} aria-label="Remove selected plot corner"><Minus /></button>
+              </div>
+              <p className="field-hint" id="corner-insertion-hint" role="status">{insertionHint}</p>
             </div>}
           </div>
 
