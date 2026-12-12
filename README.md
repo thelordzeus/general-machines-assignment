@@ -11,9 +11,15 @@ npm ci
 npm run dev
 ```
 
-Open `http://localhost:3000` to see the full-screen 3D map. Select **Draw plot** to start an outline or **Edit plot** to move corners. In 3D, drag or use the arrow keys to orbit. Scroll or pinch to zoom. **Explore** opens the wider read-only neighborhood, and **Back to site** returns to the current study. On a phone, the project panel expands from the bottom of the screen.
+Open `http://localhost:3000` to see the full-screen 3D map. Each load starts above the neighborhood and moves toward the site. Interacting with the map or using the device’s reduced-motion setting skips the flight. Use **Focus on model** to hide the floating panel and concept selector, and press Escape to bring them back.
 
-Use **Inputs** to edit the use, frontage and road width for the shared study site. Storeys, floor-to-floor height and footprint scale control the compact concepts. Taller Condo uses its own height and storey search for apartment scenarios.
+Select a building beneath the model to compare concepts. **Overview** shows the selected design’s floor area, site coverage and rule checks. **Inputs** changes the use, height, scale and frontage. On a phone, tap a section to expand the bottom panel.
+
+Select **Draw plot** to start an outline or **Edit plot** to move corners. In 3D, drag or use the arrow keys to orbit. Scroll or pinch to zoom. **Explore** shows the existing filed buildings in the wider neighborhood. **Back to site** restores the proposal.
+
+**Layers** controls the envelope, neighborhood, vegetation and labels. **Sunlight** changes the direction and warmth of the light. Surrounding buildings use mapped footprints and recorded heights, with the two filed heights applied in Explore. Footprints with unknown heights remain outlines. Roof shapes and equipment, façades, landscaping, vehicles and lighting are illustrative. The daylight presets do not simulate a particular date or certify solar access. The evaluation uses the original site evidence and calculated geometry.
+
+**Export study** prints the selected design and its checks, saves a PNG of the current 3D view, or downloads the scenario and evaluation as JSON. PNG becomes available after the first 3D frame renders. The printed report uses a sketch of the selected concept in the plan editor, while 3D loads, or if the browser cannot capture the model. These exports run locally in the browser.
 
 ## Evaluation API
 
